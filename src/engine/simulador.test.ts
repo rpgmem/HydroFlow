@@ -2046,8 +2046,8 @@ describe('junção acima da linha piezométrica', () => {
     expect(r.vazoes['t3']).toBeCloseTo(r.vazoes['t4']!, 9);
   });
 
-  it('junção com terminal não rompe: a carga ali é a da demanda fixa, não a da elevação', () => {
-    // Um consumo muito acima do que a gravidade entrega afunda a carga resolvida de J bem abaixo de −10 m; isso é déficit, não ponto alto.
+  it('consumo além do que a gravidade entrega não afunda a junção nem rompe a coluna', () => {
+    // A retirada do consumo é limitada pela carga do nó (#87): pedir 100 m³/s não leva a carga de J abaixo da cota da saída.
     const p = sifao(0);
     p.pecas.push({ id: 'C', tipo: 'consumo', x: 0, y: 0, props: { gerador: { perfil: 'fixo', vazao: 100 }, aberto: true } });
     p.conexoes.push(criarConexao('J', 'C'));
@@ -2055,5 +2055,97 @@ describe('junção acima da linha piezométrica', () => {
     expect(r.colunaRompida).toHaveLength(0);
     expect(r.subpressao).toHaveLength(0);
     expect(nivelDe(r, 'R_sup')).toBeLessThan(5);
+  });
+});
+
+// ===========================================================================
+// Consumo e fonte ligados a uma junção (#87)
+// ===========================================================================
+describe('terminais na junção respeitam o tubo, a cota, a boia e a divisão', () => {
+  const juncao = (id: string): Peca => ({ id, tipo: 'juncao', x: 0, y: 0, props: {} });
+  const nivelDe = (r: ReturnType<typeof tick>, id: string): number =>
+    (r.projeto.pecas.find((x) => x.id === id)!.props as PropsReservatorio).nivel ?? 0;
+  const consumoEm = (cota: number, vazao: number): Peca => ({ id: 'C', tipo: 'consumo', x: 0, y: 0, cota, props: { gerador: { perfil: 'fixo', vazao }, aberto: true } });
+  // R (carga 1 m) → t1 (10 mm) → J → t2 (10 mm) → C.
+  const linha = (c: Peca): ProjetoSimulacao =>
+    projeto(
+      [res('R', { cota: 0, nivel: 1 }), tubo('t1', { diametro: 10 }), juncao('J'), tubo('t2', { diametro: 10 }), c],
+      [criarConexao('R', 't1'), criarConexao('t1', 'J'), criarConexao('J', 't2'), criarConexao('t2', 'C')],
+    );
+
+  it('o consumo recebe o que os tubos levam, não a demanda pedida', () => {
+    const r = tick(linha(consumoEm(0, 0.1)));
+    // Dois orifícios iguais em série dividem a carga de 1 m: Q = A·√(2g·0,5).
+    const esperado = areaTuboM2(10) * Math.sqrt(2 * 9.81 * 0.5);
+    expect(r.vazoes['C']).toBeCloseTo(esperado, 7);
+    expect(r.vazoes['t2']).toBeCloseTo(esperado, 7);
+    expect((1 - nivelDe(r, 'R')) * 100).toBeCloseTo(esperado * r.projeto.configuracaoSimulacao.dt, 9); // massa
+  });
+
+  it('demanda menor que a capacidade é atendida inteira', () => {
+    expect(tick(linha(consumoEm(0, 1e-5))).vazoes['C']).toBeCloseTo(1e-5, 12);
+  });
+
+  it('consumo acima da carga disponível não recebe nada', () => {
+    const r = tick(linha(consumoEm(5, 0.1))); // saída na cota 5, carga 1 m
+    expect(r.vazoes['C']).toBe(0);
+    expect(nivelDe(r, 'R')).toBe(1);
+  });
+
+  it('a boia da fonte vale também pela junção', () => {
+    const r = tick(
+      projeto(
+        [
+          { id: 'F', tipo: 'fonte', x: 0, y: 0, props: { gerador: { perfil: 'fixo', vazao: 0.01 }, boia: { nivelMaximo: 1, nivelMinimo: 0.5 } } },
+          tubo('t0'),
+          juncao('J'),
+          tubo('t1'),
+          tubo('t2'),
+          res('R1', { nivel: 5 }),
+          res('R2', { nivel: 5 }),
+        ],
+        [
+          criarConexao('F', 't0'),
+          criarConexao('t0', 'J'),
+          criarConexao('J', 't1'),
+          criarConexao('t1', 'R1'),
+          criarConexao('J', 't2'),
+          criarConexao('t2', 'R2'),
+        ],
+      ),
+    );
+    expect(r.vazoes['F']).toBe(0);
+  });
+
+  it('a fonte divide a vazão entre a saída da rede e a saída direta', () => {
+    const p = projeto(
+      [
+        { id: 'F', tipo: 'fonte', x: 0, y: 0, props: { gerador: { perfil: 'fixo', vazao: 0.01 } } },
+        tubo('ta'),
+        juncao('J'),
+        tubo('t1'),
+        tubo('t2'),
+        res('R1', {}),
+        res('R2', {}),
+        tubo('tb'),
+        res('R3', {}),
+      ],
+      [
+        { ...criarConexao('F', 'ta'), vazaoAlocada: 0.004 },
+        criarConexao('ta', 'J'),
+        criarConexao('J', 't1'),
+        criarConexao('t1', 'R1'),
+        criarConexao('J', 't2'),
+        criarConexao('t2', 'R2'),
+        { ...criarConexao('F', 'tb'), vazaoAlocada: 0.006 },
+        criarConexao('tb', 'R3'),
+      ],
+    );
+    const r = tick(p);
+    const dt = r.projeto.configuracaoSimulacao.dt;
+    const vol = (id: string): number => nivelDe(r, id) * 100;
+    expect(vol('R1') + vol('R2')).toBeCloseTo(0.004 * dt, 12);
+    expect(vol('R3')).toBeCloseTo(0.006 * dt, 12);
+    expect(r.vazoes['F']).toBeCloseTo(0.01, 12);
   });
 });

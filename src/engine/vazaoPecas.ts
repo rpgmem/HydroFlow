@@ -351,6 +351,7 @@ export function calcularFonte(
   tempo: number,
   fluxos: FluxoResolvido[],
   vazoes: Record<string, number>,
+  conexoesResolvidas: ReadonlySet<string> = new Set(),
 ): number {
   const saidas = idx.saida.get(fonte.id) ?? [];
   if (saidas.length === 0) return 0;
@@ -360,6 +361,7 @@ export function calcularFonte(
 
   let total = 0;
   for (const c of saidas) {
+    if (conexoesResolvidas.has(c.id)) continue; // saída que entra numa rede de junções: já resolvida lá
     // Caminho fechado (registro OU boia de um tubo em série) → não abastece.
     const dp = idx.resolverFluxo(c.destino, 'down');
     if (!dp.res || !dp.aberto) continue;
