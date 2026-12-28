@@ -19,7 +19,7 @@ import {
   type PropsJuncao,
   type Unidades,
 } from '../domain/types';
-import { areaTuboM2, vazaoParaM3 } from './geometria';
+import { areaSecaoM2, areaTuboM2, vazaoParaM3 } from './geometria';
 import { curvaBomba, vazaoBombaOperacao, vazaoGravidadeM3, vazaoSerieM3, COMPRIMENTO_PADRAO_M, HW_C_PADRAO, type ModeloAtrito } from './hidraulica';
 import { RUGOSIDADE_PADRAO_MM } from './fisica';
 import { metrosPorComprimento } from '../domain/unidades';
@@ -514,10 +514,33 @@ export function resolverGravidadeComJuncoes(
     const totalO = ofertas.reduce((s, o) => s + o.vol, 0);
     const totalD = demandas.reduce((s, d) => s + d.vol, 0);
     const T = Math.max(totalO, totalD, 1e-12); // normaliza (não superaloca se O≠D)
+    // Limite do passo (#100): numa componente movida só pela gravidade (sem fonte, bomba ou consumo), as superfícies tendem a um nível comum H* (média
+    // ponderada pelas áreas dos reservatórios que trocam água). Nenhum reservatório passa de H* num passo: quem perde cede até (h − H*)·A, quem ganha
+    // recebe até (H* − h)·A, e cada fluxo leva a sua parte desses tetos. Sem isso um passo grande cruzava os níveis e o refluxo piscava, como na cadeia
+    // antes de #92. Com terminais ou bombas o equilíbrio não é esse, e os fluxos ficam sem o limite.
+    const tetoPorRes = new Map<string, number>();
+    if (ofertasTerm.length === 0 && ofertasBomba.length === 0 && demandasTerm.length === 0 && netRes.size > 1) {
+      const participantes = [...netRes.entries()].filter(([, n]) => Math.abs(n) > 1e-12).map(([rid]) => idx.porId.get(rid) as PecaDe<'reservatorio'>);
+      const areas = participantes.map((r) => areaSecaoM2(r.props, u));
+      const somaA = areas.reduce((s, a) => s + a, 0);
+      if (somaA > 0) {
+        const hEq = participantes.reduce((s, r, i) => s + cargaRes(r) * areas[i]!, 0) / somaA;
+        participantes.forEach((r, i) => tetoPorRes.set(r.id, Math.max(0, Math.abs(cargaRes(r) - hEq)) * areas[i]!));
+      }
+    }
     for (const o of ofertas) {
       for (const d of demandas) {
         const vazao = (o.vol * d.vol) / T;
-        if (vazao > 1e-12) fluxos.push({ origem: o.origem, destino: d.destino, vazao });
+        if (vazao <= 1e-12) continue;
+        const tO = o.origem ? tetoPorRes.get(o.origem) : undefined;
+        const tD = d.destino ? tetoPorRes.get(d.destino) : undefined;
+        if (tO === undefined || tD === undefined) {
+          fluxos.push({ origem: o.origem, destino: d.destino, vazao });
+          continue;
+        }
+        // Parte deste par nos tetos: a fração da saída de `o` e da entrada de `d` que ele representa.
+        const volMaxM3 = Math.min((tO * vazao) / o.vol, (tD * vazao) / d.vol);
+        fluxos.push({ origem: o.origem, destino: d.destino, vazao, volMaxM3 });
       }
     }
     for (const t of tuboSet) resolvidos.add(t); // todo o componente foi tratado

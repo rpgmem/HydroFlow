@@ -488,7 +488,7 @@ function aplicarFluxos(
   // Aplica cada fluxo (com escala na origem).
   for (const f of fluxos) {
     const fator = f.origem ? (escala.get(f.origem) ?? 1) : 1;
-    const vol = Math.min(f.vazao * dt * fator, tetoGravidade(f));
+    const vol = Math.min(f.vazao * dt * fator, tetoGravidade(f), f.volMaxM3 ?? Infinity);
     if (f.origem) volume.set(f.origem, (volume.get(f.origem) ?? 0) - vol);
     if (f.destino && volume.has(f.destino)) {
       volume.set(f.destino, (volume.get(f.destino) ?? 0) + vol);

@@ -2,7 +2,13 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
-## [1.73.0] — Vazão máxima da bomba
+## [1.74.0] — Passo de tempo na rede de junções
+
+### Corrigido
+
+- **Oscilação na rede de junções** (#100): o limite por passo de #92 não valia nos fluxos da rede, e tanques ligados por uma junção passavam do equilíbrio e cruzavam os níveis com um passo grande. Numa rede movida só pela gravidade, nenhum tanque passa num passo do nível comum da rede.
+
+ — Vazão máxima da bomba
 
 ### Corrigido
 

@@ -31,6 +31,11 @@ export interface FluxoResolvido {
    * desce `dhM` (destino ao ar, ou bocal acima da água). `tomada` é a altura do bocal na origem (unidade do usuário): só a água acima dela sai.
    */
   limite?: { dhM: number; nivela: boolean; tomada: number };
+  /**
+   * Volume máximo (m³) que este fluxo move num passo, qualquer que seja o dt — o limite da rede de junções (#100): numa componente só de gravidade, cada
+   * reservatório não passa do nível de equilíbrio da componente, e esse teto se reparte entre os seus fluxos na proporção das vazões.
+   */
+  volMaxM3?: number;
 }
 
 /** Carga hidráulica total de um reservatório em METROS: (cota + nível)·kL. */
