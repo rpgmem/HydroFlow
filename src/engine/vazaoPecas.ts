@@ -314,6 +314,82 @@ export function calcularBomba(
   return total;
 }
 
+/**
+ * Escoamento por gravidade através de uma bomba PARADA (#91): sucção e recalque formam UM caminho em série entre os dois reservatórios. A bomba parada é
+ * uma resistência — a mesma curva sem a altura de fechamento: perde `Q/k` metros (`k` = a inclinação da curva, m³/s por m; bomba ideal, k = 0, não resiste).
+ * Ligada, a curva soma a altura de fechamento, então ligar nunca reduz a vazão. O sentido segue a diferença de carga; o refluxo (do recalque para a sucção,
+ * com o rotor girando ao contrário) exige o bocal de recalque submerso e a bomba sem `retencao`. Uma origem só fornece acima do seu bocal, e a água chega ao
+ * maior entre a superfície e o bocal do destino. Simplificação: os tubos não guardam volume, então a água do próprio tubo de recalque, que voltaria até ele
+ * esvaziar, não aparece como um transiente. Retorna a vazão com sinal (+ = sucção→recalque) e anota os tubos.
+ */
+export function calcularPassagemBomba(
+  idx: GrafoIndex,
+  bomba: PecaDe<'bomba'>,
+  g: number,
+  u: Unidades,
+  fluxos: FluxoResolvido[],
+  vazoes: Record<string, number>,
+  refluxos: string[],
+  atrito: boolean,
+  modelo: ModeloAtrito,
+  muPas: number,
+): number {
+  const suc = idx.resolverFluxo(bomba.id, 'up');
+  const rec = idx.resolverFluxo(bomba.id, 'down');
+  const tubos = [...suc.tubos, ...rec.tubos];
+  // Os tubos da linha são da bomba: o laço de gravidade não os resolve (0 quando nada passa).
+  const anotar = (q: number): void => {
+    for (const t of tubos) {
+      vazoes[t] = q;
+      if (q < -1e-9) refluxos.push(t);
+    }
+  };
+  if (!suc.res || !rec.res || !suc.aberto || !rec.aberto || tubos.some((t) => vazoes[t] !== undefined)) {
+    for (const t of tubos) if (vazoes[t] === undefined) vazoes[t] = 0;
+    return 0;
+  }
+  const kL = metrosPorComprimento(u);
+  const up = suc.res;
+  const down = rec.res;
+  // Bocal de cada ponta: o do tubo ligado ao reservatório (0 = fundo, ou bomba ligada direto nele).
+  const tomada = (resId: string): number => {
+    for (const id of tubos) {
+      const t = idx.porId.get(id) as PecaDe<'tubo'>;
+      if ((idx.entrada.get(id) ?? []).some((c) => c.origem === resId)) return t.props.alturaEntrada ?? 0;
+      if ((idx.saida.get(id) ?? []).some((c) => c.destino === resId)) return t.props.alturaSaida ?? 0;
+    }
+    return 0;
+  };
+  const tapUp = tomada(up.id);
+  const tapDown = tomada(down.id);
+  const supUp = cargaM(up, kL);
+  const supDown = cargaM(down, kL);
+  const bocalUp = ((up.cota ?? 0) + tapUp) * kL;
+  const bocalDown = ((down.cota ?? 0) + tapDown) * kL;
+  const curva = curvaBomba(bomba.props);
+  const kM3 = vazaoParaM3(curva.k, u); // m³/s por m
+  const areas = tubos.map((id) => areaTuboM2((idx.porId.get(id) as PecaDe<'tubo'>).props.diametro));
+  const areaMin = areas.length ? Math.min(...areas) : Infinity;
+  const vazaoDe = (dh: number): number => {
+    if (!Number.isFinite(areaMin)) return 0; // bomba ligada direto aos dois reservatórios, sem tubo: sem seção para a lei de vazão
+    const perda = (q: number): number => (kM3 > 0 ? q / kM3 : 0) + (atrito ? hfTubosM(idx, tubos, q, u, g, modelo, muPas) : 0);
+    return vazaoSerieM3(areaMin, dh, g, kM3 > 0 || atrito ? perda : undefined);
+  };
+  let q = 0;
+  if ((up.props.nivel ?? 0) > tapUp + 1e-9 && supUp - Math.max(supDown, bocalDown) > 1e-12) {
+    q = vazaoDe(supUp - Math.max(supDown, bocalDown));
+    if (q > 0) fluxos.push({ origem: up.id, destino: down.id, vazao: q });
+  } else if (!bomba.props.retencao && (down.props.nivel ?? 0) > tapDown + 1e-9 && supDown - Math.max(supUp, bocalUp) > 1e-12) {
+    const qr = vazaoDe(supDown - Math.max(supUp, bocalUp));
+    if (qr > 0) {
+      fluxos.push({ origem: down.id, destino: up.id, vazao: qr });
+      q = -qr;
+    }
+  }
+  anotar(q);
+  return q;
+}
+
 /** Diâmetro padrão do orifício de descarga da válvula de alívio (mm). */
 const DIAMETRO_ALIVIO_PADRAO_MM = 25;
 

@@ -191,6 +191,12 @@ export interface PropsBomba {
   /** Estado atual liga/desliga (mutável durante a execução). */
   ligada?: boolean;
   /**
+   * Válvula de retenção na linha da bomba (#91). Sem ela, a bomba PARADA conduz nos dois sentidos, com a resistência da própria passagem: a água desce pela
+   * bomba se a sucção estiver mais alta, ou volta por ela (girando ao contrário) se o recalque estiver mais alto e o bocal de recalque estiver submerso.
+   * Com ela, a bomba parada não deixa a água voltar. Ausente = sem retenção.
+   */
+  retencao?: boolean;
+  /**
    * Bomba dupla em REVEZAMENTO: uma única bomba (mesmos sensores, mesma vazão e mesma tubulação) desenhada como um círculo dividido em duas metades ("1" e
    * "2"). A cada ACIONAMENTO (borda de subida do liga), a metade ativa alterna — quem rodou por último descansa no ciclo seguinte. É só rodízio de desgaste:
    * hidraulicamente equivale a uma bomba comum.

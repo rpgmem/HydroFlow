@@ -2399,3 +2399,74 @@ describe('cota da saída aberta', () => {
     expect(r.vazoes['t'] ?? 0).toBe(0);
   });
 });
+
+// ===========================================================================
+// Bomba parada: um caminho só, com a resistência da passagem; retenção opcional (#91)
+// ===========================================================================
+describe('escoamento através da bomba parada', () => {
+  const nivelDe = (r: ReturnType<typeof tick>, id: string): number =>
+    (r.projeto.pecas.find((x) => x.id === id)!.props as PropsReservatorio).nivel ?? 0;
+  // A (superfície 11 m) → t1 → P → t2 → B (superfície 1 m). k = 0,002/20 = 1e-4 m³/s por m.
+  const linha = (over: Partial<PropsBomba> = {}, t2: Partial<PropsTubo> = {}, nivelB = 1, cotaA = 10): ProjetoSimulacao =>
+    projeto(
+      [res('A', { cota: cotaA, nivel: 1 }), tubo('t1', { diametro: 50 }), bomba('P', { vazaoNominal: 0.002, alturaNominal: 20, ...over }), tubo('t2', { diametro: 50, ...t2 }), res('B', { nivel: nivelB })],
+      [criarConexao('A', 't1'), criarConexao('t1', 'P'), criarConexao('P', 't2'), criarConexao('t2', 'B')],
+    );
+  // Referência: Δh = Q/k + Q²/(2g·A²), por bisseção.
+  const ref = (dh: number, k: number): number => {
+    const a = areaTuboM2(50);
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 200; i++) {
+      const m = (lo + hi) / 2;
+      if ((k > 0 ? m / k : 0) + (m * m) / (2 * 9.81 * a * a) > dh) hi = m;
+      else lo = m;
+    }
+    return lo;
+  };
+
+  it('conta a vazão uma vez só, com a resistência da passagem (antes: dobro, sem resistência)', () => {
+    const r = tick(linha());
+    const q = ref(10, 1e-4);
+    expect(r.vazoes['P']).toBeCloseTo(q, 9);
+    expect(r.vazoes['t1']).toBeCloseTo(q, 9);
+    const dt = r.projeto.configuracaoSimulacao.dt;
+    expect((1 - nivelDe(r, 'A')) * 100).toBeCloseTo(q * dt, 9);
+    expect((nivelDe(r, 'B') - 1) * 100).toBeCloseTo(q * dt, 9);
+  });
+
+  it('ligar a bomba não reduz a vazão', () => {
+    // Pela vazão no tubo, que existia também antes (a bomba parada mostrava 0 enquanto a água passava).
+    const parada = tick(linha()).vazoes['t1']!;
+    const ligada = tick(linha({ ligada: true })).vazoes['t1']!;
+    expect(ligada).toBeGreaterThan(parada);
+  });
+
+  it('sem retenção, a água volta pela bomba parada quando o recalque está mais alto (bocal submerso)', () => {
+    const r = tick(linha({}, {}, 1, -10)); // A agora 10 m abaixo de B
+    expect(r.vazoes['P']).toBeCloseTo(-ref(10, 1e-4), 9); // superfícies −9 (A) e 1 (B): Δh = 10 m
+    expect(r.refluxos).toEqual(expect.arrayContaining(['t1', 't2']));
+  });
+
+  it('com retenção, a bomba parada não deixa a água voltar', () => {
+    const r = tick(linha({ retencao: true }, {}, 1, -10));
+    expect(r.vazoes['P']).toBe(0);
+    expect(nivelDe(r, 'B')).toBe(1);
+  });
+
+  it('com o recalque entrando pelo topo (bocal acima da água), o tanque não volta pela bomba', () => {
+    const r = tick(linha({}, { alturaSaida: 4.5 }, 1, -10));
+    expect(r.vazoes['P']).toBe(0);
+    expect(nivelDe(r, 'B')).toBe(1);
+  });
+
+  it('bomba ideal (sem curva) parada não resiste: só a lei do tubo', () => {
+    const r = tick(
+      projeto(
+        [res('A', { cota: 10, nivel: 1 }), tubo('t1', { diametro: 50 }), bomba('P', { vazaoNominal: 0.002 }), tubo('t2', { diametro: 50 }), res('B', { nivel: 1 })],
+        [criarConexao('A', 't1'), criarConexao('t1', 'P'), criarConexao('P', 't2'), criarConexao('t2', 'B')],
+      ),
+    );
+    expect(r.vazoes['P']).toBeCloseTo(areaTuboM2(50) * Math.sqrt(2 * 9.81 * 10), 9);
+  });
+});

@@ -170,6 +170,9 @@ export const pt = {
     controleDesligado: 'Desligado (manual)',
     revezamento: 'Dupla em revezamento (alterna a cada acionamento)',
     revezamentoLabel: 'Bomba dupla em revezamento',
+    retencaoBomba: 'Válvula de retenção',
+    retencaoBombaLabel: 'Válvula de retenção na linha da bomba',
+    retencaoBombaDica: 'Sem ela, a bomba parada conduz nos dois sentidos (com a resistência da própria passagem): a água volta por ela, girando o rotor ao contrário, se o recalque estiver mais alto e o bocal de recalque submerso. Com ela, não volta.',
     estrangular: 'Estrangular (limitar o fluxo pela junção)',
     estrangularLabel: 'Estrangular a junção (diâmetro)',
     // Gerador de vazão (Fonte/Consumo)

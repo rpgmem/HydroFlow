@@ -2,7 +2,17 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
-## [1.70.0] — Cota da saída aberta
+## [1.71.0] — Bomba parada
+
+### Corrigido
+
+- **Escoamento através da bomba parada** (#91): o tubo de sucção e o de recalque resolviam cada um o par de reservatórios e a água passava em dobro, sem nenhuma resistência — 0,0275 m³/s com a bomba parada contra 0,003 ligada. Agora a bomba parada é um caminho só, com a resistência da própria passagem (a curva sem a altura de fechamento), e ligar nunca reduz a vazão. Sem retenção, a água volta por ela quando o recalque está mais alto e o bocal de recalque está submerso.
+
+### Adicionado
+
+- **Válvula de retenção na bomba** (#91): a opção `retencao` impede a volta pela bomba parada. O projeto-exemplo passa a tê-la nas duas bombas.
+
+ — Cota da saída aberta
 
 ### Corrigido
 
