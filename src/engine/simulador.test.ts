@@ -2647,3 +2647,41 @@ describe('golpe de aríete com a pressão estática', () => {
     expect(cenario(0, teto - 1).golpeAriete).toContain('T');
   });
 });
+
+// ===========================================================================
+// Junção estreita é um orifício; o atrito é o dos tubos (#102)
+// ===========================================================================
+describe('junção mais estreita que os tubos', () => {
+  const dw = (p: ProjetoSimulacao): ProjetoSimulacao => {
+    p.configuracaoSimulacao = { ...p.configuracaoSimulacao, atrito: true, modeloAtrito: 'darcy-weisbach' };
+    return p;
+  };
+  const curto = (id: string): Peca => tubo(id, { diametro: 20, comprimento: 0.001 });
+  const base = (): Peca[] => [res('R', { cota: 10, nivel: 0.001 }), tubo('t1', { diametro: 100, comprimento: 100 }), tubo('t2', { diametro: 100, comprimento: 1 }), res('D', { nivel: 0.001 }), tubo('t3', { diametro: 100, comprimento: 1 }), res('E', { nivel: 0.001 })];
+
+  it('equivale a um tubo curto do mesmo diâmetro em cada ponta (antes: o atrito do tubo de 100 mm com a velocidade de 20 mm)', () => {
+    const estreita = tick(
+      dw(
+        projeto(
+          [...base(), { id: 'J', tipo: 'juncao', x: 0, y: 0, props: { diametro: 20 } }],
+          [criarConexao('R', 't1'), criarConexao('t1', 'J'), criarConexao('J', 't2'), criarConexao('t2', 'D'), criarConexao('J', 't3'), criarConexao('t3', 'E')],
+        ),
+      ),
+    );
+    const comTubos = tick(
+      dw(
+        projeto(
+          [...base(), { id: 'J', tipo: 'juncao', x: 0, y: 0, props: {} }, curto('c1'), curto('c2'), curto('c3')],
+          [
+            criarConexao('R', 't1'), criarConexao('t1', 'c1'), criarConexao('c1', 'J'),
+            criarConexao('J', 'c2'), criarConexao('c2', 't2'), criarConexao('t2', 'D'),
+            criarConexao('J', 'c3'), criarConexao('c3', 't3'), criarConexao('t3', 'E'),
+          ],
+        ),
+      ),
+    );
+    expect(estreita.vazoes['t1']!).toBeGreaterThan(0);
+    // Só difere pela perda do milímetro de tubo de 20 mm.
+    expect(estreita.vazoes['t1']! / comTubos.vazoes['t1']!).toBeCloseTo(1, 3);
+  });
+});
