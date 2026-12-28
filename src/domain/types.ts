@@ -163,6 +163,12 @@ export interface PropsBomba {
    */
   alturaNominal?: number;
   /**
+   * Altura de fechamento (shut-off, m): a altura em que a vazão zera. Com ela, a curva linear passa pelo ponto nominal (`vazaoNominal` @ `alturaNominal`) e
+   * zera aqui — o ponto nominal fica no MEIO da curva, como num datasheet (#88). Sem ela (ou ≤ `alturaNominal`), vale a curva antiga: entrega `vazaoNominal`
+   * a 0 m e zera na `alturaNominal`. Os modelos do catálogo a trazem da faixa de operação.
+   */
+  alturaFechamento?: number;
+  /**
    * Modelo do catálogo (`bombasCatalogo.ts`) — apenas um PRESET de UI (como a `bitola` do tubo): selecionar preenche `vazaoNominal`, `alturaNominal` e
    * `npshRequerido`. O motor lê essas props, não o modelo. Editar as specs na mão limpa o modelo (→ "Personalizado"). Ausente = personalizado.
    */

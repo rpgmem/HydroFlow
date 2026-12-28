@@ -7,6 +7,7 @@
 
 import { SCHEMA_VERSION, type ProjetoSimulacao, type TipoPeca, type Unidades } from './types';
 import { converterMagnitudesParaSI } from './migracao';
+import { modeloBombaPorId } from './bombasCatalogo';
 import { metrosPorComprimento, m3PorVolume } from './unidades';
 
 export interface ErroValidacao {
@@ -209,6 +210,7 @@ function minorMenorQue(versao: unknown, major: number, minor: number): boolean {
  * antigos cheguem no formato atual.
  *
  * - 1.0.0 → 1.1.0 (detectado pela FORMA, idempotente): a elevação do reservatório saiu de `props.cotaBase` para `peca.cota` (campo comum).
+ * - Bomba de catálogo sem `alturaFechamento` (detectado pela FORMA, idempotente): recebe a do modelo (#88).
  * - 1.1.0 → 1.2.0 (detectado pela VERSÃO): as magnitudes passaram a ser gravadas em SI; converte os valores antigos das unidades de exibição salvas para SI.
  */
 function migrarEstrutura(dado: Record<string, unknown>): void {
@@ -226,6 +228,17 @@ function migrarEstrutura(dado: Record<string, unknown>): void {
   if (minorMenorQue(dado.versao, 1, 2) && isRecord(dado.unidades)) {
     const u = dado.unidades as unknown as Unidades;
     converterMagnitudesParaSI(dado, metrosPorComprimento(u), m3PorVolume(u));
+  }
+  // Bomba de catálogo salva antes da altura de fechamento (#88): traz a do modelo (já em SI, por isso DEPOIS da conversão), para a curva passar pelo
+  // ponto nominal. Idempotente.
+  if (Array.isArray(dado.pecas)) {
+    for (const p of dado.pecas) {
+      if (!isRecord(p) || p.tipo !== 'bomba' || !isRecord(p.props)) continue;
+      const props = p.props;
+      if (typeof props.modeloBomba !== 'string' || props.alturaFechamento !== undefined) continue;
+      const m = modeloBombaPorId(props.modeloBomba);
+      if (m) props.alturaFechamento = m.alturaFechamento;
+    }
   }
 }
 

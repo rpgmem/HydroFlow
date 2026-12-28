@@ -186,3 +186,29 @@ export function vazaoBombaOperacao(
   const dgFn = (x: number): number => (x > 0 ? 1 + (kEff * HW_EXP * perda(x)) / x : 1);
   return raizCrescente(gFn, dgFn, 0, q0, q0);
 }
+
+/** Curva linear de uma bomba, Q = base − k·H (na unidade de vazão das props, H em m). */
+export interface CurvaBomba {
+  base: number;
+  k: number;
+}
+
+/**
+ * A curva Q–H de uma bomba a partir das props (#88):
+ * - `alturaFechamento` > `alturaNominal`: a reta passa pelo ponto nominal (Qn @ Hn) e zera na altura de fechamento — o ponto nominal no MEIO da curva;
+ * - só `alturaNominal`: entrega Qn a 0 m e zera em Hn (a curva de antes);
+ * - `curva.k` explícito (legado), ou bomba ideal (k = 0).
+ */
+export function curvaBomba(p: { vazaoNominal: number; alturaNominal?: number; alturaFechamento?: number; curva?: { k: number } }): CurvaBomba {
+  const qn = p.vazaoNominal;
+  const hn = p.alturaNominal;
+  if (hn && hn > 0) {
+    const h0 = p.alturaFechamento;
+    if (h0 && h0 > hn) {
+      const k = qn / (h0 - hn);
+      return { base: qn + k * hn, k };
+    }
+    return { base: qn, k: qn / hn };
+  }
+  return { base: qn, k: p.curva ? p.curva.k : 0 };
+}

@@ -228,3 +228,22 @@ describe('round-trip de serialização', () => {
     }
   });
 });
+
+describe('bomba de catálogo sem altura de fechamento (#88)', () => {
+  it('recebe a do modelo ao carregar', () => {
+    const p = projetoMinimo();
+    p.pecas.push({ id: 'P', tipo: 'bomba', x: 0, y: 0, props: { vazaoNominal: 8 / 3600, alturaNominal: 18, modeloBomba: 'sup-centr-1-0', sensores: [] } });
+    const r = carregarProjetoDeTexto(JSON.stringify(p));
+    if (!r.ok) throw new Error(JSON.stringify(r.erros));
+    const props = r.projeto.pecas.find((x) => x.id === 'P')!.props as { alturaFechamento?: number };
+    expect(props.alturaFechamento).toBeCloseTo(39.5, 9);
+  });
+
+  it('não sobrescreve uma altura de fechamento salva', () => {
+    const p = projetoMinimo();
+    p.pecas.push({ id: 'P', tipo: 'bomba', x: 0, y: 0, props: { vazaoNominal: 8 / 3600, alturaNominal: 18, alturaFechamento: 30, modeloBomba: 'sup-centr-1-0', sensores: [] } });
+    const r = carregarProjetoDeTexto(JSON.stringify(p));
+    if (!r.ok) throw new Error(JSON.stringify(r.erros));
+    expect((r.projeto.pecas.find((x) => x.id === 'P')!.props as { alturaFechamento?: number }).alturaFechamento).toBe(30);
+  });
+});

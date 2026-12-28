@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { CATALOGO_BOMBAS, GRUPOS_BOMBA, modeloBombaPorId } from './bombasCatalogo';
+import { CATALOGO_BOMBAS, GRUPOS_BOMBA, alturaFechamentoDaFaixa, modeloBombaPorId } from './bombasCatalogo';
+import { curvaBomba } from '../engine/hidraulica';
 
 describe('catálogo de bombas', () => {
   it('tem ids únicos', () => {
@@ -45,5 +46,34 @@ describe('catálogo de bombas', () => {
   it('modeloBombaPorId retorna undefined para id ausente/desconhecido', () => {
     expect(modeloBombaPorId(undefined)).toBeUndefined();
     expect(modeloBombaPorId('nao-existe')).toBeUndefined();
+  });
+});
+
+describe('curva do catálogo pela faixa de operação (#88)', () => {
+  it('a altura de fechamento é onde a reta dos extremos da faixa zera', () => {
+    // 4 m³/h @ 28 m e 12 m³/h @ 5 m: k = 8/23 m³/h por m → zera em 28 + 4·23/8 = 39,5 m.
+    expect(alturaFechamentoDaFaixa('4,0 a 12,0 m³/h @ 28 a 5 m')).toBeCloseTo(39.5, 9);
+    expect(alturaFechamentoDaFaixa('texto livre')).toBeUndefined();
+  });
+
+  it('todo modelo tem a faixa legível e o fechamento acima da altura nominal', () => {
+    for (const m of CATALOGO_BOMBAS) {
+      expect(alturaFechamentoDaFaixa(m.faixa), m.id).toBeDefined();
+      expect(m.alturaFechamento, m.id).toBeGreaterThan(m.alturaNominal);
+    }
+  });
+
+  it('a curva de todo modelo passa pelo ponto nominal e fica a até 20% dos extremos da faixa', () => {
+    for (const m of CATALOGO_BOMBAS) {
+      const c = curvaBomba(m);
+      const q = (h: number): number => (c.base - c.k * h) * 3600; // m³/h
+      expect(q(m.alturaNominal), m.id).toBeCloseTo(m.vazaoNominal * 3600, 9);
+      const [qa, qb, ha, hb] = /^([\d,]+) a ([\d,]+) m³\/h @ ([\d,]+) a ([\d,]+) m$/
+        .exec(m.faixa)!
+        .slice(1)
+        .map((x) => parseFloat(x!.replace(',', '.'))) as [number, number, number, number];
+      expect(Math.abs(q(ha) - qa) / qa, `${m.id} @${ha} m`).toBeLessThan(0.2);
+      expect(Math.abs(q(hb) - qb) / qb, `${m.id} @${hb} m`).toBeLessThan(0.2);
+    }
   });
 });

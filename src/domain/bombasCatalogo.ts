@@ -7,8 +7,8 @@
  * Valores JÁ EM SI (unidade canônica): a vazão está em m³/s (a fonte mantém o m³/h legível como `X / 3600`); altura e NPSH em metros. Dados de placa típicos
  * (ordem de grandeza) para dois grupos: bombas de SUPERFÍCIE e SUBMERGÍVEIS.
  *
- * Simplificação: o par (vazão nominal, altura nominal) alimenta a curva LINEAR do modelo (entrega a vazão a 0 m, zera na altura nominal) — os datasheets
- * trazem uma curva Q–H completa; aqui usamos o ponto nominal como âncora.
+ * Simplificação: a curva Q–H é LINEAR. Ela passa pelo ponto nominal (vazão nominal @ altura nominal) e zera na `alturaFechamento`, tirada da reta que liga
+ * os dois extremos da `faixa` de operação (#88) — o ponto nominal fica no meio da curva, como no datasheet, e não nos extremos.
  */
 
 export type GrupoBomba = 'superficie' | 'submergivel';
@@ -35,8 +35,23 @@ export interface ModeloBomba {
   fase: string;
   /** Aplicação típica — só readout. */
   aplicacao: string;
-  /** Faixa de operação (vazão @ altura) — só readout. */
+  /** Faixa de operação (vazão @ altura) — readout, e a fonte da `alturaFechamento`. */
   faixa: string;
+  /** Altura de fechamento (m): onde a reta dos extremos da `faixa` zera a vazão. Derivada da faixa. */
+  alturaFechamento: number;
+}
+
+/**
+ * Altura de fechamento (m) da reta que liga os dois extremos de uma faixa "Qa a Qb m³/h @ Ha a Hb m": a altura em que a vazão daquela reta zera. undefined
+ * quando a faixa não segue o formato.
+ */
+export function alturaFechamentoDaFaixa(faixa: string): number | undefined {
+  const m = /^([\d,]+) a ([\d,]+) m³\/h @ ([\d,]+) a ([\d,]+) m$/.exec(faixa.trim());
+  if (!m) return undefined;
+  const [qa, qb, ha, hb] = m.slice(1).map((x) => parseFloat(x!.replace(',', '.'))) as [number, number, number, number];
+  if (!(qb > qa) || !(ha > hb)) return undefined;
+  const k = (qb - qa) / (ha - hb); // m³/h por m
+  return ha + qa / k;
 }
 
 /**
@@ -46,7 +61,7 @@ export interface ModeloBomba {
 /** 1 CV (cavalo-vapor métrico) em Watts. */
 export const CV_PARA_W = 735.49875;
 
-const CATALOGO_BASE: Omit<ModeloBomba, 'potenciaW'>[] = [
+const CATALOGO_BASE: Omit<ModeloBomba, 'potenciaW' | 'alturaFechamento'>[] = [
   // ---- Superfície -------------------------------------------------------
   { id: 'sup-perif-0-25', nome: 'Periférica 0,25 CV', grupo: 'superficie', potenciaCV: '0,25', tipo: 'Periférica', vazaoNominal: 1.5 / 3600, alturaNominal: 15, npshRequerido: 1.8, fase: 'Monofásica', aplicacao: 'Pequenas residências / Cisternas', faixa: '1,0 a 2,4 m³/h @ 25 a 2 m' },
   { id: 'sup-centr-0-5', nome: 'Centrífuga 0,5 CV', grupo: 'superficie', potenciaCV: '0,5', tipo: 'Centrífuga', vazaoNominal: 4.0 / 3600, alturaNominal: 12, npshRequerido: 2.0, fase: 'Monofásica', aplicacao: 'Abastecimento predial leve', faixa: '2,5 a 5,5 m³/h @ 19 a 1 m' },
@@ -76,6 +91,7 @@ const CATALOGO_BASE: Omit<ModeloBomba, 'potenciaW'>[] = [
 export const CATALOGO_BOMBAS: ModeloBomba[] = CATALOGO_BASE.map((m) => ({
   ...m,
   potenciaW: Math.round(parseFloat(m.potenciaCV.replace(',', '.')) * CV_PARA_W),
+  alturaFechamento: alturaFechamentoDaFaixa(m.faixa) ?? m.alturaNominal,
 }));
 
 /** Grupos na ordem de exibição (para os `optgroup` do seletor). */

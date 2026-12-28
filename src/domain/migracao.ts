@@ -58,6 +58,7 @@ export function converterMagnitudesParaSI(
         break;
       case 'bomba':
         mult(props, 'alturaNominal', kL);
+        mult(props, 'alturaFechamento', kL);
         mult(props, 'vazaoNominal', kV);
         // curva.k tem unidade composta vazão/comprimento → fator kV/kL.
         mult(props.curva as Record<string, unknown> | undefined, 'k', kV / kL);

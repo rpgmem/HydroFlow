@@ -18,6 +18,7 @@ import {
   COMPRIMENTO_PADRAO_M,
   HW_C_PADRAO,
   type ModeloAtrito,
+  curvaBomba,
 } from './hidraulica';
 import { RUGOSIDADE_PADRAO_MM, pressaoHidrostaticaKPa, colunaPressaoM } from './fisica';
 import { metrosPorComprimento } from '../domain/unidades';
@@ -226,25 +227,25 @@ export function calcularBomba(
   const m = abertas.length;
   if (m === 0) return 0; // nenhuma saída aberta/demandada → bomba não move nada
 
+  // Uma bomba, UMA curva (#88): cada saída recebe a fração `s` da curva (base·s, k·s), com `s` = a parcela da saída sobre a vazão nominal (`vazaoAlocada`,
+  // ou Qn/m). Assim a altura de fechamento é a mesma em toda saída — antes cada saída usava o k cheio sobre a parcela, e ela caía para Hn/m.
+  const curva = curvaBomba(bomba.props);
+  const parcelas = abertas.map(({ c }) => c.vazaoAlocada ?? bomba.props.vazaoNominal / m);
   let total = 0;
-  for (const { c, dp } of abertas) {
-    const base = c.vazaoAlocada ?? bomba.props.vazaoNominal / m;
+  for (const [i, { dp }] of abertas.entries()) {
+    const base = parcelas[i]!;
+    const s = bomba.props.vazaoNominal > 0 ? base / bomba.props.vazaoNominal : 0;
     let qUser: number;
     let destino: string | null;
     if (dp.res) {
-      const liftM = cargaM(dp.res, kL) - hUp; // carga estática (m) a vencer nesta saída Curva: `alturaNominal` (plaquinha) deriva o k automaticamente e tem
-      // precedência; senão usa o `curva.k` explícito; senão bomba ideal (k=0).
-      const kEff =
-        bomba.props.alturaNominal && bomba.props.alturaNominal > 0
-          ? bomba.props.vazaoNominal / bomba.props.alturaNominal
-          : bomba.props.curva
-            ? bomba.props.curva.k
-            : 0;
+      const liftM = cargaM(dp.res, kL) - hUp; // carga estática (m) a vencer nesta saída
+      const baseS = curva.base * s;
+      const kEff = curva.k * s;
       // Com o atrito ligado, a vazão é o PONTO DE OPERAÇÃO (curva da bomba ∩ curva do sistema): a perda de carga de sucção + recalque reduz a entrega. Sem
       // atrito, só a altura estática conta (comportamento de sempre).
       qUser = atrito
-        ? vazaoBombaOperacao(base, kEff, liftM, (x) => hfTubosM(idx, [...upPath.tubos, ...dp.tubos], vazaoParaM3(x, u), u, g, modelo, muPas))
-        : base - kEff * liftM;
+        ? vazaoBombaOperacao(baseS, kEff, liftM, (x) => hfTubosM(idx, [...upPath.tubos, ...dp.tubos], vazaoParaM3(x, u), u, g, modelo, muPas))
+        : baseS - kEff * liftM;
       destino = dp.res.id;
     } else {
       // Saída para consumo: a bomba entrega a MENOR entre a sua vazão (parcela) e a demanda. Se a demanda excede a vazão da bomba, ela não acompanha →

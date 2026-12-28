@@ -2149,3 +2149,103 @@ describe('terminais na junção respeitam o tubo, a cota, a boia e a divisão', 
     expect(r.vazoes['F']).toBeCloseTo(0.01, 12);
   });
 });
+
+// ===========================================================================
+// Curva da bomba: ponto nominal no meio, uma curva para várias saídas, bomba na junção (#88)
+// ===========================================================================
+describe('curva da bomba', () => {
+  const juncao = (id: string): Peca => ({ id, tipo: 'juncao', x: 0, y: 0, props: {} });
+  const centr1 = { vazaoNominal: 8 / 3600, alturaNominal: 18, alturaFechamento: 39.5 }; // Centrífuga 1 CV
+
+  it('na altura nominal a bomba entrega a vazão nominal (antes zerava)', () => {
+    // Sucção na carga 0 (nível ínfimo), recalque na carga 18 m.
+    const r = tick(
+      projeto(
+        [res('A', { nivel: 0.001 }), res('B', { cota: 18 - 0.001, nivel: 0 }), bomba('P', { ligada: true, ...centr1 })],
+        [criarConexao('A', 'P'), criarConexao('P', 'B')],
+      ),
+    );
+    expect(r.vazoes['P']).toBeCloseTo(8 / 3600, 6);
+  });
+
+  it('sem altura de fechamento vale a curva antiga (zera na altura nominal)', () => {
+    const r = tick(
+      projeto(
+        [res('A', { nivel: 1 }), res('B', { cota: 19, nivel: 0 }), bomba('P', { ligada: true, vazaoNominal: 0.002, alturaNominal: 18 })],
+        [criarConexao('A', 'P'), criarConexao('P', 'B')],
+      ),
+    );
+    expect(r.vazoes['P']).toBe(0);
+  });
+
+  it('duas saídas iguais repartem a mesma curva: a soma é a vazão de uma saída só', () => {
+    const uma = tick(
+      projeto(
+        [res('A', { nivel: 1 }), res('B', { cota: 11 }), bomba('P', { ligada: true, vazaoNominal: 0.002, alturaNominal: 20 })],
+        [criarConexao('A', 'P'), criarConexao('P', 'B')],
+      ),
+    );
+    const duas = tick(
+      projeto(
+        [res('A', { nivel: 1 }), res('B', { cota: 11 }), res('C', { cota: 11 }), bomba('P', { ligada: true, vazaoNominal: 0.002, alturaNominal: 20 })],
+        [criarConexao('A', 'P'), criarConexao('P', 'B'), criarConexao('P', 'C')],
+      ),
+    );
+    expect(uma.vazoes['P']).toBeCloseTo(0.001, 12); // 0,002·(1 − 10/20)
+    expect(duas.vazoes['P']).toBeCloseTo(0.001, 12); // antes: 0 (cada saída zerava em 10 m)
+  });
+
+  it('na junção a bomba vence a carga do nó, não a do reservatório mais alto da rede', () => {
+    // P → J; J → D1 (carga 2 m) e J → D2 (carga 30 m, acima da altura nominal). Sem atrito, antes a bomba via 30 m de altura e parava.
+    const r = tick(
+      projeto(
+        [
+          res('S', { nivel: 1 }),
+          bomba('P', { ligada: true, vazaoNominal: 0.002, alturaNominal: 20 }),
+          tubo('tp'),
+          juncao('J'),
+          tubo('t1'),
+          tubo('t2'),
+          res('D1', { cota: 2 }),
+          res('D2', { cota: 30 }),
+        ],
+        [
+          criarConexao('S', 'P'),
+          criarConexao('P', 'tp'),
+          criarConexao('tp', 'J'),
+          criarConexao('J', 't1'),
+          criarConexao('t1', 'D1'),
+          criarConexao('J', 't2'),
+          criarConexao('t2', 'D2'),
+        ],
+      ),
+    );
+    expect(r.vazoes['P']).toBeGreaterThan(0);
+  });
+
+  it('na junção, com atrito, o recalque até o nó entra na perda (como sem a junção)', () => {
+    // P → 200 m de 20 mm → (J →) curto → reservatório 2 m acima. Com e sem a junção a vazão deve ser praticamente a mesma.
+    const base = (comJuncao: boolean): ProjetoSimulacao => {
+      const pecas: Peca[] = [
+        res('S', { nivel: 1 }),
+        bomba('P', { ligada: true, vazaoNominal: 0.002, alturaNominal: 20 }),
+        tubo('longo', { diametro: 20, comprimento: 200 }),
+        tubo('curto', { diametro: 100, comprimento: 0.1 }),
+        res('D', { cota: 3 }),
+      ];
+      const con = [criarConexao('S', 'P'), criarConexao('P', 'longo')];
+      if (comJuncao) {
+        pecas.push(juncao('J'));
+        con.push(criarConexao('longo', 'J'), criarConexao('J', 'curto'));
+      } else con.push(criarConexao('longo', 'curto'));
+      con.push(criarConexao('curto', 'D'));
+      const p = projeto(pecas, con);
+      p.configuracaoSimulacao = { ...p.configuracaoSimulacao, atrito: true };
+      return p;
+    };
+    const sem = tick(base(false)).vazoes['P']!;
+    const com = tick(base(true)).vazoes['P']!;
+    expect(sem).toBeGreaterThan(0);
+    expect(com).toBeCloseTo(sem, 5);
+  });
+});
