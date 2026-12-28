@@ -2362,3 +2362,40 @@ describe('tubos em série', () => {
     expect(r.vazoes['t_dest']).toBeGreaterThan(0);
   });
 });
+
+// ===========================================================================
+// Saída aberta: a cota da saída é a condição de contorno (#90)
+// ===========================================================================
+describe('cota da saída aberta', () => {
+  const nivelDe = (r: ReturnType<typeof tick>, id: string): number =>
+    (r.projeto.pecas.find((x) => x.id === id)!.props as PropsReservatorio).nivel ?? 0;
+  const consumoEm = (cota: number): Peca => ({ id: 'C', tipo: 'consumo', x: 0, y: 0, cota, props: { gerador: { perfil: 'fixo', vazao: 1 }, aberto: true } });
+
+  it('consumo acima da superfície não recebe nada (antes a água subia 19 m)', () => {
+    const r = tick(projeto([res('R', { nivel: 1 }), tubo('t', { diametro: 20 }), consumoEm(20)], [criarConexao('R', 't'), criarConexao('t', 'C')]));
+    expect(r.vazoes['C']).toBe(0);
+    expect(nivelDe(r, 'R')).toBe(1);
+  });
+
+  it('consumo ligado direto ao reservatório também respeita a cota', () => {
+    const r = tick(projeto([res('R', { nivel: 1 }), consumoEm(20)], [criarConexao('R', 'C')]));
+    expect(r.vazoes['C']).toBe(0);
+  });
+
+  it('a capacidade do consumo usa a carga acima da saída', () => {
+    // Superfície a 5 m (cota 4 + nível 1), saída a 3 m: Δh = 2 m.
+    const r = tick(projeto([res('R', { cota: 4, nivel: 1 }), tubo('t', { diametro: 20 }), consumoEm(3)], [criarConexao('R', 't'), criarConexao('t', 'C')]));
+    expect(r.vazoes['C']).toBeCloseTo(areaTuboM2(20) * Math.sqrt(2 * 9.81 * 2), 9);
+  });
+
+  it('ponta solta de tubo descarrega sobre a carga acima da própria cota', () => {
+    // Reservatório na cota 5 (nível 1), tubo solto na cota 5: Δh = 1 m (antes 6 m).
+    const r = tick(projeto([res('R', { cota: 5, nivel: 1 }), { ...tubo('t', { diametro: 50 }), cota: 5 }], [criarConexao('R', 't')]));
+    expect(r.vazoes['t']).toBeCloseTo(areaTuboM2(50) * Math.sqrt(2 * 9.81 * 1), 9);
+  });
+
+  it('ponta solta acima da superfície não escoa', () => {
+    const r = tick(projeto([res('R', { cota: 5, nivel: 1 }), { ...tubo('t', { diametro: 50 }), cota: 7 }], [criarConexao('R', 't')]));
+    expect(r.vazoes['t'] ?? 0).toBe(0);
+  });
+});

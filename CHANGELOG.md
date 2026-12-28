@@ -2,7 +2,13 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
-## [1.69.0] — Tubos em série
+## [1.70.0] — Cota da saída aberta
+
+### Corrigido
+
+- **Saída aberta** (#90): o consumo e a ponta solta de um tubo descarregavam sempre na cota 0 — um consumo 19 m acima da carga ainda recebia água, e um dreno pendurado na cota de um tanque elevado escoava com a carga do terreno. Agora a saída está à pressão atmosférica na própria `cota`: a carga é a da superfície menos a cota da saída, e acima da superfície não sai nada. Projetos com consumos ou pontas soltas na cota 0 não mudam.
+
+ — Tubos em série
 
 ### Corrigido
 
