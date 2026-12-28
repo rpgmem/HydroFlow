@@ -212,3 +212,18 @@ export function curvaBomba(p: { vazaoNominal: number; alturaNominal?: number; al
   }
   return { base: qn, k: p.curva ? p.curva.k : 0 };
 }
+
+/**
+ * Vazão (m³/s) de tubos EM SÉRIE sob a carga `deltaHm` (#89): resolve Q²/(2g·A²) + Σ hf_i(Q) = Δh, com `A` = a menor seção (a velocidade de saída) e `hf`
+ * a perda somada de cada tubo com o próprio comprimento e diâmetro. Sem atrito (`hf` ausente), é Torricelli pela menor seção.
+ */
+export function vazaoSerieM3(areaM2: number, deltaHm: number, g: number, hf?: (q: number) => number): number {
+  if (deltaHm <= 0 || areaM2 <= 0) return 0;
+  const qTorr = areaM2 * Math.sqrt(2 * g * deltaHm);
+  if (!hf) return qTorr;
+  const velCoef = 1 / (2 * g * areaM2 * areaM2);
+  const f = (q: number): number => velCoef * q * q + hf(q) - deltaHm;
+  // Derivada com a perda tratada como ~Q^1,85 (o Newton salvaguardado tolera a aproximação; a bisseção corrige).
+  const df = (q: number): number => 2 * velCoef * q + (q > 0 ? (HW_EXP * hf(q)) / q : 0);
+  return raizCrescente(f, df, 0, qTorr, qTorr);
+}

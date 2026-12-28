@@ -2249,3 +2249,116 @@ describe('curva da bomba', () => {
     expect(com).toBeCloseTo(sem, 5);
   });
 });
+
+// ===========================================================================
+// Tubos em série: perdas somadas, tomadas das pontas, retenção em qualquer tubo (#89)
+// ===========================================================================
+describe('tubos em série', () => {
+  const juncao = (id: string): Peca => ({ id, tipo: 'juncao', x: 0, y: 0, props: {} });
+  const comAtrito = (p: ProjetoSimulacao): ProjetoSimulacao => {
+    p.configuracaoSimulacao = { ...p.configuracaoSimulacao, atrito: true };
+    return p;
+  };
+  // Solução de referência, independente do motor: Q²/(2g·A²) + Σ 10,67·L·Q^1,85/(C^1,85·D^4,87) = Δh, por bisseção.
+  const serieHW = (dh: number, trechos: { L: number; Dmm: number }[], C = 140): number => {
+    const aMin = Math.min(...trechos.map((t) => areaTuboM2(t.Dmm)));
+    const f = (q: number): number =>
+      (q * q) / (2 * 9.81 * aMin * aMin) +
+      trechos.reduce((s, t) => s + (10.67 * t.L * Math.pow(q, 1.85)) / (Math.pow(C, 1.85) * Math.pow(t.Dmm / 1000, 4.87)), 0) -
+      dh;
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 200; i++) {
+      const m = (lo + hi) / 2;
+      if (f(m) > 0) hi = m;
+      else lo = m;
+    }
+    return lo;
+  };
+
+  it('a cadeia entre dois reservatórios soma a perda de cada tubo (não é o comprimento todo no diâmetro mais fino)', () => {
+    // 100 m de DN100 + 1 m de DN20, Δh = 10 m. Antes: igual a 101 m de DN20 (~8× menos).
+    const r = tick(
+      comAtrito(
+        projeto(
+          [res('A', { cota: 10, nivel: 0.001 }), tubo('largo', { diametro: 100, comprimento: 100 }), tubo('fino', { diametro: 20, comprimento: 1 }), res('B', { nivel: 0.001 })],
+          [criarConexao('A', 'largo'), criarConexao('largo', 'fino'), criarConexao('fino', 'B')],
+        ),
+      ),
+    );
+    const esperado = serieHW(10, [{ L: 100, Dmm: 100 }, { L: 1, Dmm: 20 }]);
+    expect(r.vazoes['fino']).toBeCloseTo(esperado, 7);
+    expect(r.vazoes['largo']).toBeCloseTo(esperado, 7);
+    expect(esperado / serieHW(10, [{ L: 101, Dmm: 20 }])).toBeGreaterThan(5);
+  });
+
+  it('a retenção em um tubo que não é o mais fino bloqueia o refluxo da cadeia', () => {
+    const r = tick(
+      projeto(
+        [res('A', { nivel: 1 }), tubo('t1', { diametro: 50, checkValve: true }), tubo('t2', { diametro: 20 }), res('B', { nivel: 5 })],
+        [criarConexao('A', 't1'), criarConexao('t1', 't2'), criarConexao('t2', 'B')],
+      ),
+    );
+    expect(Math.abs(r.vazoes['t1'] ?? 0)).toBe(0);
+    expect(r.refluxos).toHaveLength(0);
+  });
+
+  it('a tomada alta no último tubo da cadeia conta (bocal a 0,9 m num tanque vazio)', () => {
+    const r = tick(
+      projeto(
+        [res('A', { nivel: 1 }), tubo('t1', { diametro: 50 }), tubo('t2', { diametro: 50, alturaSaida: 0.9 }), res('B', {})],
+        [criarConexao('A', 't1'), criarConexao('t1', 't2'), criarConexao('t2', 'B')],
+      ),
+    );
+    expect(r.vazoes['t2']).toBeCloseTo(areaTuboM2(50) * Math.sqrt(2 * 9.81 * 0.1), 9); // Δh = 1 − 0,9
+  });
+
+  it('o consumo por dois tubos de 50 m recebe o mesmo que por um de 100 m', () => {
+    const cons = (pecasTubos: Peca[], ids: string[]): ProjetoSimulacao => {
+      const con = [criarConexao('R', ids[0]!)];
+      for (let i = 1; i < ids.length; i++) con.push(criarConexao(ids[i - 1]!, ids[i]!));
+      con.push(criarConexao(ids[ids.length - 1]!, 'C'));
+      return comAtrito(projeto([res('R', { cota: 5, nivel: 1 }), ...pecasTubos, consumo('C', { gerador: { perfil: 'fixo', vazao: 1 }, aberto: true })], con));
+    };
+    const dois = tick(cons([tubo('a', { diametro: 20, comprimento: 50 }), tubo('b', { diametro: 20, comprimento: 50 })], ['a', 'b'])).vazoes['C']!;
+    const um = tick(cons([tubo('a', { diametro: 20, comprimento: 100 })], ['a'])).vazoes['C']!;
+    expect(dois).toBeCloseTo(um, 9);
+  });
+
+  it('na rede de junções o run também soma as perdas (igual à cadeia sem a junção)', () => {
+    const pecas = (): Peca[] => [res('A', { cota: 10, nivel: 0.001 }), tubo('largo', { diametro: 100, comprimento: 100 }), tubo('fino', { diametro: 20, comprimento: 1 }), res('B', { nivel: 0.001 })];
+    const cadeia = tick(comAtrito(projeto(pecas(), [criarConexao('A', 'largo'), criarConexao('largo', 'fino'), criarConexao('fino', 'B')])));
+    const rede = tick(
+      comAtrito(projeto([...pecas(), juncao('J')], [criarConexao('A', 'largo'), criarConexao('largo', 'fino'), criarConexao('fino', 'J'), criarConexao('J', 'B')])),
+    );
+    expect(rede.vazoes['fino']).toBeCloseTo(cadeia.vazoes['fino']!, 7);
+  });
+
+  it('a retenção num run da rede bloqueia o sentido contra a seta', () => {
+    // R_sup alimenta J; R_baixo liga-se a J por um tubo com retenção no sentido R_baixo→J. Sem a retenção, J refluiria para R_baixo.
+    const r = tick(
+      projeto(
+        [
+          res('R_sup', { cota: 10, nivel: 5 }),
+          res('R_baixo', { cota: 0, nivel: 1 }),
+          res('R_dest', { cota: 0, nivel: 0.001 }),
+          juncao('J'),
+          tubo('t_sup'),
+          tubo('t_cv', { checkValve: true }),
+          tubo('t_dest'),
+        ],
+        [
+          criarConexao('R_sup', 't_sup'),
+          criarConexao('t_sup', 'J'),
+          criarConexao('R_baixo', 't_cv'),
+          criarConexao('t_cv', 'J'),
+          criarConexao('J', 't_dest'),
+          criarConexao('t_dest', 'R_dest'),
+        ],
+      ),
+    );
+    expect(Math.abs(r.vazoes['t_cv'] ?? 0)).toBe(0);
+    expect(r.refluxos).not.toContain('t_cv');
+    expect(r.vazoes['t_dest']).toBeGreaterThan(0);
+  });
+});

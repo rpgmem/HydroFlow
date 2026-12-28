@@ -3,7 +3,7 @@
  *
  * Resolve as sub-redes de gravidade que contêm JUNÇÕES como uma pequena REDE DE VAZÃO, para a junção realmente DIVIDIR (bifurcar) e SOMAR (unir) o fluxo,
  * conservando massa no nó. Reservatórios são nós de carga FIXA (a superfície); junções são nós de carga INCÓGNITA, resolvida por iteração (Gauss-Seidel +
- * bisseção) até o fluxo líquido no nó zerar. Cada "run" de tubos em série entre dois nós vira uma aresta com área = a do gargalo (menor diâmetro).
+ * bisseção) até o fluxo líquido no nó zerar. Cada "run" de tubos em série entre dois nós vira uma aresta: velocidade de saída pela menor seção e, com atrito, a perda somada de cada tubo (#89).
  *
  * O tipo `GrafoIndex`/`FluxoResolvido` e os ajudantes `reservatorioVazio`/ `demandaConsumo` vêm de `simulador.ts` (o índice de grafo e a física comuns).
  * O import de `GrafoIndex`/`FluxoResolvido` é só de TIPO (não cria ciclo em runtime); os dois ajudantes são funções puras hasteadas.
@@ -20,7 +20,7 @@ import {
   type Unidades,
 } from '../domain/types';
 import { areaTuboM2, vazaoParaM3 } from './geometria';
-import { curvaBomba, vazaoBombaOperacao, vazaoGravidadeM3, COMPRIMENTO_PADRAO_M, HW_C_PADRAO, type ModeloAtrito } from './hidraulica';
+import { curvaBomba, vazaoBombaOperacao, vazaoGravidadeM3, vazaoSerieM3, COMPRIMENTO_PADRAO_M, HW_C_PADRAO, type ModeloAtrito } from './hidraulica';
 import { RUGOSIDADE_PADRAO_MM } from './fisica';
 import { metrosPorComprimento } from '../domain/unidades';
 import { reservatorioVazio, type FluxoResolvido, type GrafoIndex } from './grafo';
@@ -60,19 +60,22 @@ interface ArestaRede {
   /** Altura da tomada (relativa à base) no lado do reservatório `b`, quando `b` é reservatório e há um tubo adjacente. Um reservatório só fornece se o nível
    *  estiver ACIMA dessa tomada. undefined = sem tomada em altura (tap no fundo). */
   tapB?: number;
-  /** Comprimento SOMADO dos tubos do run (m) — para a perda de carga (atrito). */
+  /** Comprimento SOMADO dos tubos do run (m) — a perda de um run de um tubo só (com mais tubos, `hfTubosM` soma tubo a tubo). */
   comprimentoM: number;
-  /** Menor diâmetro de tubo do run (mm) — o gargalo, usado na perda de carga. */
+  /** Menor diâmetro de tubo do run (mm) — o do tubo, num run de um tubo só. */
   diamMinMM: number;
   /** Menor coeficiente C (Hazen-Williams) do run. */
   coefC: number;
   /** Maior rugosidade ε (mm) do run — a mais áspera (Darcy-Weisbach). */
   rugosidadeMM: number;
+  /** Uma retenção (checkValve) no run bloqueia o fluxo a→b / b→a — o sentido contra a seta do tubo que a tem (#89). */
+  bloqueiaAB?: boolean;
+  bloqueiaBA?: boolean;
 }
 
 /**
- * Marca em `resolvidos` os tubos tratados (o laço de gravidade os ignora) e anota a telemetria. Limitações (v1): não modela checkValve DENTRO de um run entre
- * nós (uma boia fechada, sim, bloqueia o run). Um reservatório vazio pode gerar leve fluxo fantasma na rede (o clamp de volume evita drená-lo abaixo de zero).
+ * Marca em `resolvidos` os tubos tratados (o laço de gravidade os ignora) e anota a telemetria. Um run soma as perdas de cada tubo; uma retenção num tubo
+ * do run bloqueia o sentido contra a seta dele, e uma boia fechada bloqueia o run (#89). Um reservatório vazio pode gerar leve fluxo fantasma na rede (o clamp de volume evita drená-lo abaixo de zero).
  *
  * Elevação de junção (#59): a carga resolvida é a PIEZOMÉTRICA, que já embute a elevação — por isso a `cota` da junção não entra no balanço (somá-la contaria a
  * elevação duas vezes). Ela entra na PRESSÃO do nó: carga − cota. Abaixo de zero, a junção está acima da linha piezométrica (ponto alto / sifão) e vai para
@@ -173,6 +176,8 @@ export function resolverGravidadeComJuncoes(
       let diamMinMM = Infinity;
       let coefC = Infinity;
       let rugMax = 0;
+      let bloqueiaAB = false;
+      let bloqueiaBA = false;
       const local = new Set<string>([de]);
       for (let guard = 0; guard < 1000; guard++) {
         const pe = idx.porId.get(cur);
@@ -197,6 +202,8 @@ export function resolverGravidadeComJuncoes(
             diamMinMM: tubos.length ? diamMinMM : 1000,
             coefC: tubos.length ? coefC : HW_C_PADRAO,
             rugosidadeMM: tubos.length ? rugMax : RUGOSIDADE_PADRAO_MM,
+            bloqueiaAB,
+            bloqueiaBA,
           };
         }
         if (!ehCandidato(pe)) return null;
@@ -204,6 +211,10 @@ export function resolverGravidadeComJuncoes(
         tubos.push(cur);
         // traversal prev→cur→next; alinhado = prev é o lado de ENTRADA de cur (conexão prev→cur), i.e., a travessia segue origem→destino do tubo.
         alinhado[cur] = (idx.entrada.get(cur) ?? []).some((c) => c.origem === prev);
+        if (pe.props.checkValve) {
+          if (alinhado[cur]) bloqueiaBA = true; // só deixa passar a→b
+          else bloqueiaAB = true;
+        }
         area = Math.min(area, areaTuboM2(pe.props.diametro));
         diamMinMM = Math.min(diamMinMM, pe.props.diametro);
         comprimentoM += (pe.props.comprimento ?? COMPRIMENTO_PADRAO_M) * kL;
@@ -324,7 +335,7 @@ export function resolverGravidadeComJuncoes(
       else bombasPorNo.set(b.no, [b]);
     }
     const qBomba = (b: ContribBomba, hJ: number): number =>
-      Math.max(
+      b.run.bloqueiaAB ? 0 : Math.max(
         0,
         vazaoBombaOperacao(b.baseM3, b.kEffM3, hJ - b.sucHeadM, (x) =>
           atrito ? hfTubosM(idx, [...b.tubosSuc, ...b.run.tubos], x, u, g, modelo, muPas) : 0,
@@ -351,22 +362,27 @@ export function resolverGravidadeComJuncoes(
         .filter((x): x is number => x !== undefined);
       carga.set(j, hs.length ? hs.reduce((s, x) => s + x, 0) / hs.length : repHead);
     }
-    // Magnitude da vazão numa aresta para uma carga |dh| (m): Torricelli puro ou, com o atrito ligado, Hazen-Williams sobre o comprimento SOMADO do run (com o
-    // diâmetro do gargalo — aproximação da série de tubos).
+    // Magnitude da vazão numa aresta para uma carga |dh| (m): Torricelli puro ou, com o atrito ligado, a lei do tubo (Hazen-Williams/Darcy-Weisbach).
+    // Com mais de um tubo no run e o atrito ligado, as perdas se somam tubo a tubo (#89); um tubo só usa a própria lei.
     const magVazao = (ar: ArestaRede, absDh: number): number =>
-      vazaoGravidadeM3(atrito, ar.area, ar.diamMinMM, ar.comprimentoM, ar.coefC, absDh, g, {
-        modelo,
-        rugosidadeMM: ar.rugosidadeMM,
-        muPas,
-      });
+      atrito && ar.tubos.length > 1
+        ? vazaoSerieM3(ar.area, absDh, g, (q) => hfTubosM(idx, ar.tubos, q, u, g, modelo, muPas))
+        : vazaoGravidadeM3(atrito, ar.area, ar.diamMinMM, ar.comprimentoM, ar.coefC, absDh, g, {
+            modelo,
+            rugosidadeMM: ar.rugosidadeMM,
+            muPas,
+          });
+    // Vazão a→b permitida pelas retenções do run.
+    const retencao = (ar: ArestaRede, qAB: number): number => ((qAB > 0 && ar.bloqueiaAB) || (qAB < 0 && ar.bloqueiaBA) ? 0 : qAB);
     // Retirada do consumo com o nó na carga `hJ`: a demanda, limitada pelo que o run entrega sobre a carga acima da saída (zero com o nó abaixo dela).
     const qConsumo = (c: ContribConsumo, hJ: number): number =>
-      c.demM3 > 0 ? Math.min(c.demM3, magVazao(c.run, Math.max(0, hJ - c.saidaM))) : 0;
+      c.demM3 > 0 && !c.run.bloqueiaBA ? Math.min(c.demM3, magVazao(c.run, Math.max(0, hJ - c.saidaM))) : 0;
     const rompidas = new Set<string>(); // junções com a coluna rompida (não conduzem)
     const fluxoEntra = (ar: ArestaRede, hJ: number, outro: string): number => {
       if (rompidas.has(outro)) return 0;
       const dh = cargaDe(outro) - hJ;
-      const q = Math.sign(dh) * magVazao(ar, Math.abs(dh));
+      const bruto = Math.sign(dh) * magVazao(ar, Math.abs(dh));
+      const q = outro === ar.a ? retencao(ar, bruto) : -retencao(ar, -bruto); // + = entra na junção
       // `outro` é a ponta oposta à junção; a tomada só existe quando é o reserv. b.
       const tap = outro === ar.b ? (ar.tapB ?? 0) : 0;
       return q > 0 && !podeFornecer(outro, tap) ? 0 : q; // abaixo da tomada não fornece
@@ -436,7 +452,7 @@ export function resolverGravidadeComJuncoes(
     };
     for (const ar of arestas) {
       const dh = cargaDe(ar.a) - cargaDe(ar.b);
-      let q = Math.sign(dh) * magVazao(ar, Math.abs(dh)); // + = a→b
+      let q = retencao(ar, Math.sign(dh) * magVazao(ar, Math.abs(dh))); // + = a→b
       if (rompidas.has(ar.a) || rompidas.has(ar.b)) q = 0; // coluna rompida não conduz
       if (q > 0 && !podeFornecer(ar.a, 0)) q = 0; // a (junção) forneceria — n/a
       if (q < 0 && !podeFornecer(ar.b, ar.tapB ?? 0)) q = 0; // b abaixo da tomada não fornece
