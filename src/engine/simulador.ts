@@ -92,6 +92,10 @@ export interface ResultadoTick {
   golpeAriete: string[];
   /** Bombas com RISCO de cavitação: o NPSH disponível na sucção caiu abaixo do NPSH requerido. */
   cavitacao: string[];
+  /** Junções acima da linha piezométrica (carga < cota): ponto alto / sifão em subpressão, risco de bolsa de ar (#59). */
+  subpressao: string[];
+  /** Junções cuja subpressão passou da coluna que a atmosfera sustenta (~10 m): a coluna rompeu e a junção não conduz. Também estão em `subpressao`. */
+  colunaRompida: string[];
   /** Válvulas de alívio DESCARREGANDO neste tick (pressão local acima do setpoint). */
   aliviosAtivos: string[];
   /** Tubos com fluxo contrário à seta (refluxo) neste tick — inesperado. */
@@ -281,6 +285,11 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
   //  em vez de cada driver resolver seu caminho isolado. Os terminais assim resolvidos ficam em `driversResolvidos` (o laço de ativos os pula) e seus
   // tubos em `cadeiaResolvida`.
   const driversResolvidos = new Set<string>();
+  // Coluna d'água que a atmosfera sustenta acima da pressão de vapor (m): o limite do sifão numa junção (#59), a mesma parcela do NPSH disponível.
+  const pvapor = pvaporAguaKPa(proj.configuracaoSimulacao.temperaturaC ?? TEMPERATURA_PADRAO_C);
+  const hAtmVaporM = npshDisponivelM(0, pvapor, PRESSAO_ATM_KPA, g);
+  const subpressao: string[] = [];
+  const colunaRompida: string[] = [];
   resolverGravidadeComJuncoes(
     idx,
     g,
@@ -295,6 +304,9 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
     atrito,
     modeloAtrito,
     muPas,
+    hAtmVaporM,
+    subpressao,
+    colunaRompida,
   );
 
   // Elementos ATIVOS: além da própria vazão, anotam a vazão nos tubos em série pelos quais empurram a água (para a telemetria/animação refletir o fluxo que
@@ -373,7 +385,6 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
   // Risco de cavitação (NPSH): para cada bomba LIGADA com NPSH requerido informado, o NPSH disponível na sucção — pressão atmosférica menos a de
   // vapor da água na temperatura, mais a carga de sucção (cota + nível da fonte − cota da bomba − perdas por atrito na sucção) — precisa superar o exigido
   // pela bomba. Abaixo disso, a pressão na entrada cai à de vapor e a água "ferve" (cavitação). Só um aviso — não altera a física.
-  const pvapor = pvaporAguaKPa(proj.configuracaoSimulacao.temperaturaC ?? TEMPERATURA_PADRAO_C);
   const cavitacao: string[] = [];
   for (const p of proj.pecas) {
     if (!isBomba(p) || !p.props.ligada) continue;
@@ -416,6 +427,8 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
     tubosVelozes,
     golpeAriete,
     cavitacao,
+    subpressao,
+    colunaRompida,
     aliviosAtivos,
     refluxos,
     consumoInsuficiente,
@@ -499,6 +512,8 @@ export function rodarTicks(
     tubosVelozes: [],
     golpeAriete: [],
     cavitacao: [],
+    subpressao: [],
+    colunaRompida: [],
     aliviosAtivos: [],
     refluxos: [],
     consumoInsuficiente: [],

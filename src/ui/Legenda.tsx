@@ -3,6 +3,7 @@
  * As cores espelham as de PecaView/Canvas para a leitura bater com o desenho.
  */
 import { useTranslation } from 'react-i18next';
+import { COR_COLUNA_ROMPIDA, COR_SUBPRESSAO } from './PecaView';
 
 // Glifos SVG pequenos (18×18) espelhando as formas do canvas.
 function Swatch({ children }: { children: React.ReactNode }) {
@@ -129,6 +130,8 @@ const ESTADOS: { c: string; k: string }[] = [
   { c: '#f43f5e', k: 'legenda.velocidade' },
   { c: '#5b2b2b', k: 'legenda.seco' },
   { c: '#8a5a00', k: 'legenda.cavitacao' },
+  { c: COR_SUBPRESSAO, k: 'legenda.subpressao' },
+  { c: COR_COLUNA_ROMPIDA, k: 'legenda.colunaRompida' },
   { c: '#ef4444', k: 'legenda.alivio' },
   { c: '#f59e0b', k: 'legenda.deficit' },
 ];

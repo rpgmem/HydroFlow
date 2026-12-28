@@ -38,7 +38,7 @@ import {
 } from '../domain/types';
 
 /** Uma entrada do log de eventos (acionamentos e alertas ao longo da execução). */
-export type TipoEvento = 'bomba' | 'sensor' | 'seco' | 'ladrao' | 'deficit' | 'overflow' | 'velocidade' | 'refluxo' | 'golpe' | 'cavitacao' | 'alivio' | 'comando';
+export type TipoEvento = 'bomba' | 'sensor' | 'seco' | 'ladrao' | 'deficit' | 'overflow' | 'velocidade' | 'refluxo' | 'golpe' | 'cavitacao' | 'subpressao' | 'alivio' | 'comando';
 export interface EventoLog {
   /** Tempo de simulação (s) em que o evento ocorreu. */
   tempo: number;
@@ -72,6 +72,10 @@ export interface EstadoApp {
   tubosVelozes: string[];
   golpeAriete: string[];
   cavitacao: string[];
+  /** Junções acima da linha piezométrica (subpressão) neste tick (#59). */
+  subpressao: string[];
+  /** Junções com a coluna rompida (subpressão além do limite do sifão) neste tick. */
+  colunaRompida: string[];
   aliviosAtivos: string[];
   refluxos: string[];
   consumoInsuficiente: string[];
@@ -146,6 +150,8 @@ export function estadoInicial(projeto: ProjetoSimulacao): EstadoApp {
     tubosVelozes: [],
     golpeAriete: [],
     cavitacao: [],
+    subpressao: [],
+    colunaRompida: [],
     aliviosAtivos: [],
     refluxos: [],
     consumoInsuficiente: [],
@@ -272,6 +278,10 @@ function derivarEventos(anterior: EstadoApp, r: ResultadoTick): EventoLog[] {
   }
   // Cavitação: risco surgindo (bomba entrou na lista de NPSH insuficiente).
   entraram(r.cavitacao, anterior.cavitacao, 'cavitacao', 'log.cavitacao');
+  // Junção acima da linha piezométrica (#59): a subpressão surgindo e, à parte, a coluna rompendo (a junção para de conduzir).
+  const rompidas = new Set(r.colunaRompida);
+  entraram(r.subpressao.filter((id) => !rompidas.has(id)), anterior.subpressao, 'subpressao', 'log.subpressao');
+  entraram(r.colunaRompida, anterior.colunaRompida, 'subpressao', 'log.colunaRompida');
 
   return ev;
 }
@@ -656,6 +666,8 @@ function reducerBase(estado: EstadoApp, acao: Acao): EstadoApp {
         tubosVelozes: [],
         golpeAriete: [],
         cavitacao: [],
+        subpressao: [],
+        colunaRompida: [],
         aliviosAtivos: [],
         refluxos: [],
         consumoInsuficiente: [],
@@ -687,6 +699,8 @@ function reducerBase(estado: EstadoApp, acao: Acao): EstadoApp {
         tubosVelozes: [],
         golpeAriete: [],
         cavitacao: [],
+        subpressao: [],
+        colunaRompida: [],
         aliviosAtivos: [],
         refluxos: [],
         consumoInsuficiente: [],
@@ -715,6 +729,8 @@ function reducerBase(estado: EstadoApp, acao: Acao): EstadoApp {
         tubosVelozes: r.tubosVelozes,
         golpeAriete: r.golpeAriete,
         cavitacao: r.cavitacao,
+        subpressao: r.subpressao,
+        colunaRompida: r.colunaRompida,
         aliviosAtivos: r.aliviosAtivos,
         refluxos: r.refluxos,
         consumoInsuficiente: r.consumoInsuficiente,

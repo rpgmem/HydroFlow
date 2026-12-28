@@ -61,9 +61,15 @@ interface ArestaRede {
 }
 
 /**
- * Marca em `resolvidos` os tubos tratados (o laço de gravidade os ignora) e anota a telemetria. Limitações (v1): não modela checkValve/altura DENTRO de um run
- * entre nós (uma boia fechada, sim, bloqueia o run). Para esses casos, use um reservatório no ponto de divisão. Um reservatório vazio pode gerar leve fluxo
- * fantasma na rede (o clamp de volume evita drená-lo abaixo de zero).
+ * Marca em `resolvidos` os tubos tratados (o laço de gravidade os ignora) e anota a telemetria. Limitações (v1): não modela checkValve DENTRO de um run entre
+ * nós (uma boia fechada, sim, bloqueia o run). Um reservatório vazio pode gerar leve fluxo fantasma na rede (o clamp de volume evita drená-lo abaixo de zero).
+ *
+ * Elevação de junção (#59): a carga resolvida é a PIEZOMÉTRICA, que já embute a elevação — por isso a `cota` da junção não entra no balanço (somá-la contaria a
+ * elevação duas vezes). Ela entra na PRESSÃO do nó: carga − cota. Abaixo de zero, a junção está acima da linha piezométrica (ponto alto / sifão) e vai para
+ * `subpressao`. Abaixo de −`hAtmVaporM` (a coluna que a atmosfera sustenta acima da pressão de vapor, ~10 m de água), a coluna ROMPE: a junção vai também para
+ * `colunaRompida` e deixa de conduzir — os runs que a tocam ficam sem vazão. Vale para junções SEM terminal (o ponto alto de um sifão); numa junção com
+ * consumo/fonte/bomba a carga reflete a demanda fixa, não a elevação. Rompe-se uma junção por rodada, a pior, e a rede é
+ * resolvida de novo, porque romper uma alivia as demais.
  */
 export function resolverGravidadeComJuncoes(
   idx: GrafoIndex,
@@ -79,6 +85,9 @@ export function resolverGravidadeComJuncoes(
   atrito: boolean,
   modelo: ModeloAtrito,
   muPas: number,
+  hAtmVaporM: number,
+  subpressao: string[],
+  colunaRompida: string[],
 ): void {
   const kL = metrosPorComprimento(u);
   const ehCandidato = (p: Peca | undefined): p is PecaDe<'tubo'> =>
@@ -223,9 +232,9 @@ export function resolverGravidadeComJuncoes(
     // Além de entrar no solve das cargas, cada terminal também vira uma OFERTA ou DEMANDA REAL de volume (com origem/destino), casada adiante às trocas dos
     // reservatórios — para o volume aplicado conservar massa mesmo sob limite.
     const injecao = new Map<string, number>();
-    const runsTerminais: { run: ArestaRede; q: number; para: string }[] = []; // telemetria
-    const ofertasTerm: { origem: string | null; vol: number }[] = [];
-    const demandasTerm: { destino: string | null; vol: number }[] = [];
+    const runsTerminais: { run: ArestaRede; q: number; para: string; id: string }[] = []; // telemetria
+    const ofertasTerm: { origem: string | null; vol: number; no: string }[] = [];
+    const demandasTerm: { destino: string | null; vol: number; no: string }[] = [];
     const contribBombas: ContribBomba[] = []; // bombas acopladas (atrito)
     for (const t of terminais) {
       const pe = idx.porId.get(t)!;
@@ -243,10 +252,10 @@ export function resolverGravidadeComJuncoes(
         const dem = pe.props.aberto === false ? 0 : valorNoTempo(pe.props.gerador, tempo);
         const qm = vazaoParaM3(Math.max(0, dem), u);
         q = -qm; // consumo RETIRA
-        if (qm > 0) demandasTerm.push({ destino: null, vol: qm }); // descarta ao ambiente
+        if (qm > 0) demandasTerm.push({ destino: null, vol: qm, no: noAtar }); // descarta ao ambiente
       } else if (isFonte(pe)) {
         q = vazaoParaM3(Math.max(0, valorNoTempo(pe.props.gerador, tempo)), u); // fonte injeta
-        if (q > 0) ofertasTerm.push({ origem: null, vol: q }); // vem do ambiente
+        if (q > 0) ofertasTerm.push({ origem: null, vol: q, no: noAtar }); // vem do ambiente
       } else if (isBomba(pe)) {
         if (pe.props.ligada) {
           const suc = idx.resolverReservatorio(pe.id, 'up', true);
@@ -281,7 +290,7 @@ export function resolverGravidadeComJuncoes(
             const liftM = repHead - sucHeadM;
             q = vazaoParaM3(Math.max(0, pe.props.vazaoNominal - kEffUser * liftM), u);
             if (q > 0) {
-              ofertasTerm.push({ origem: suc.id, vol: q }); // entrega DA sucção
+              ofertasTerm.push({ origem: suc.id, vol: q, no: noAtar }); // entrega DA sucção
               // Telemetria dos canos de SUCÇÃO (fora da rede): carregam a vazão.
               for (const tb of tubosSuc) {
                 vazoes[tb] = q;
@@ -292,7 +301,7 @@ export function resolverGravidadeComJuncoes(
         }
       }
       injecao.set(noAtar, (injecao.get(noAtar) ?? 0) + q);
-      runsTerminais.push({ run, q, para: noAtar });
+      runsTerminais.push({ run, q, para: noAtar, id: pe.id });
       vazoes[pe.id] = Math.abs(q);
       driversResolvidos.add(pe.id);
     }
@@ -333,7 +342,9 @@ export function resolverGravidadeComJuncoes(
         rugosidadeMM: ar.rugosidadeMM,
         muPas,
       });
+    const rompidas = new Set<string>(); // junções com a coluna rompida (não conduzem)
     const fluxoEntra = (ar: ArestaRede, hJ: number, outro: string): number => {
+      if (rompidas.has(outro)) return 0;
       const dh = cargaDe(outro) - hJ;
       const q = Math.sign(dh) * magVazao(ar, Math.abs(dh));
       // `outro` é a ponta oposta à junção; a tomada só existe quando é o reserv. b.
@@ -341,33 +352,63 @@ export function resolverGravidadeComJuncoes(
       return q > 0 && !podeFornecer(outro, tap) ? 0 : q; // abaixo da tomada não fornece
     };
     // --- Gauss-Seidel + bisseção (com bordas adaptativas p/ as injeções).
-    for (let it = 0; it < 300; it++) {
-      let maxD = 0;
-      for (const j of juncSet) {
-        const inc = arestasDe.get(j)!;
-        if (inc.length === 0) continue;
-        const outros = inc.map((ar) => (ar.a === j ? ar.b : ar.a));
-        const inj = injecao.get(j) ?? 0;
-        const bombas = bombasPorNo.get(j) ?? [];
-        const net = (h: number): number =>
-          inc.reduce((s, ar, k) => s + fluxoEntra(ar, h, outros[k]!), 0) +
-          inj +
-          bombas.reduce((s, b) => s + qBomba(b, h), 0); // bomba injeta no nó
-        const hs = outros.map(cargaDe);
-        let lo = Math.min(...hs);
-        let hi = Math.max(...hs);
-        for (let e = 0; e < 80 && net(lo) < 0; e++) lo -= Math.max(1, hi - lo);
-        for (let e = 0; e < 80 && net(hi) > 0; e++) hi += Math.max(1, hi - lo);
-        for (let bi = 0; bi < 70; bi++) {
-          const mid = (lo + hi) / 2;
-          if (net(mid) > 0) lo = mid;
-          else hi = mid;
+    const resolverCargas = (): void => {
+      for (let it = 0; it < 300; it++) {
+        let maxD = 0;
+        for (const j of juncSet) {
+          if (rompidas.has(j)) continue;
+          const inc = arestasDe.get(j)!;
+          if (inc.length === 0) continue;
+          const outros = inc.map((ar) => (ar.a === j ? ar.b : ar.a));
+          const inj = injecao.get(j) ?? 0;
+          const bombas = bombasPorNo.get(j) ?? [];
+          const net = (h: number): number =>
+            inc.reduce((s, ar, k) => s + fluxoEntra(ar, h, outros[k]!), 0) +
+            inj +
+            bombas.reduce((s, b) => s + qBomba(b, h), 0); // bomba injeta no nó
+          const hs = outros.map(cargaDe);
+          let lo = Math.min(...hs);
+          let hi = Math.max(...hs);
+          for (let e = 0; e < 80 && net(lo) < 0; e++) lo -= Math.max(1, hi - lo);
+          for (let e = 0; e < 80 && net(hi) > 0; e++) hi += Math.max(1, hi - lo);
+          for (let bi = 0; bi < 70; bi++) {
+            const mid = (lo + hi) / 2;
+            if (net(mid) > 0) lo = mid;
+            else hi = mid;
+          }
+          const nh = (lo + hi) / 2;
+          maxD = Math.max(maxD, Math.abs(nh - cargaDe(j)));
+          carga.set(j, nh);
         }
-        const nh = (lo + hi) / 2;
-        maxD = Math.max(maxD, Math.abs(nh - cargaDe(j)));
-        carga.set(j, nh);
+        if (maxD < 1e-7) break;
       }
-      if (maxD < 1e-7) break;
+    };
+    // Pressão do nó (m de coluna) = carga − cota. Rompe a pior junção abaixo do limite do sifão e resolve de novo, até nenhuma passar dele. Só junções SEM
+    // terminal entram: onde um consumo/fonte/bomba se liga, a carga é o que a demanda FIXA impõe (pode ir a −∞ quando a gravidade não a acompanha) — é o
+    // déficit do modelo de demanda, não um ponto alto, e rompê-la zeraria a rede toda.
+    const comTerminal = new Set<string>([
+      ...runsTerminais.map((rt) => rt.para),
+      ...ofertasTerm.map((o) => o.no),
+      ...demandasTerm.map((d) => d.no),
+      ...contribBombas.map((b) => b.no),
+    ]);
+    const cotaM = (id: string): number => (idx.porId.get(id)?.cota ?? 0) * kL;
+    const pressaoM = (id: string): number => cargaDe(id) - cotaM(id);
+    for (let rodada = 0; rodada <= juncSet.size; rodada++) {
+      resolverCargas();
+      let pior: string | null = null;
+      for (const j of juncSet) {
+        if (comTerminal.has(j) || rompidas.has(j) || pressaoM(j) >= -hAtmVaporM) continue;
+        if (pior === null || pressaoM(j) < pressaoM(pior)) pior = j;
+      }
+      if (pior === null) break;
+      rompidas.add(pior);
+    }
+    for (const j of juncSet) {
+      if (rompidas.has(j)) {
+        subpressao.push(j);
+        colunaRompida.push(j);
+      } else if (!comTerminal.has(j) && pressaoM(j) < -1e-9) subpressao.push(j);
     }
 
     // --- Aplica: fluxo por aresta, net por reservatório, telemetria + refluxo.
@@ -382,6 +423,7 @@ export function resolverGravidadeComJuncoes(
     for (const ar of arestas) {
       const dh = cargaDe(ar.a) - cargaDe(ar.b);
       let q = Math.sign(dh) * magVazao(ar, Math.abs(dh)); // + = a→b
+      if (rompidas.has(ar.a) || rompidas.has(ar.b)) q = 0; // coluna rompida não conduz
       if (q > 0 && !podeFornecer(ar.a, 0)) q = 0; // a (junção) forneceria — n/a
       if (q < 0 && !podeFornecer(ar.b, ar.tapB ?? 0)) q = 0; // b abaixo da tomada não fornece
       if (isReservatorio(idx.porId.get(ar.a)!)) netRes.set(ar.a, (netRes.get(ar.a) ?? 0) + q);
