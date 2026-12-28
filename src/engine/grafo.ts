@@ -69,8 +69,10 @@ export class GrafoIndex {
    * Caminha em uma direção atravessando junções/condutores até achar um reservatório. 'up' segue arestas de entrada; 'down' segue arestas de saída.
    *
    * Com `bloquearFechados`, um tubo de **registro fechado** é intransponível — usado nas resoluções de FLUXO (bomba/fonte/consumo) para que fechar o
-   * registro de um cano em série realmente interrompa o fluxo que passa por ele.
-   * Resoluções que só observam nível (sensores) usam `false`.
+   * registro de um cano em série realmente interrompa o fluxo que passa por ele. Nessas resoluções uma bomba, fonte ou consumo NO MEIO do caminho também é
+   * barreira (#91): o escoamento através de uma bomba é calculado por ela mesma (`calcularPassagemBomba`), como um caminho só — atravessá-la aqui fazia o
+   * tubo de sucção e o de recalque resolverem cada um o par de reservatórios, contando a vazão em dobro. Na raiz não, para a própria bomba achar a sucção.
+   * Resoluções que só observam nível (sensores, boias) usam `false` e atravessam.
    */
   resolverReservatorio(
     start: string,
@@ -83,6 +85,8 @@ export class GrafoIndex {
     const peca = this.porId.get(start);
     if (!peca) return null;
     if (isReservatorio(peca)) return peca;
+    // Elemento ativo no meio de um caminho de fluxo é barreira (#91).
+    if (bloquearFechados && visitado.size > 1 && (isBomba(peca) || isFonte(peca) || isConsumo(peca))) return null;
     // Tubo com registro fechado corta o caminho do fluxo.
     if (
       bloquearFechados &&

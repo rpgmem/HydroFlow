@@ -169,6 +169,9 @@ export const en: Dicionario = {
     controleDesligado: 'Off (manual)',
     revezamento: 'Duplex alternating (swaps each start)',
     revezamentoLabel: 'Duplex alternating pump',
+    retencaoBomba: 'Check valve',
+    retencaoBombaLabel: 'Check valve on the pump line',
+    retencaoBombaDica: 'Without it, a stopped pump conducts both ways (with the resistance of its own passage): water flows back through it, turning the impeller backwards, if the discharge side is higher and the discharge inlet is submerged. With it, it does not.',
     estrangular: 'Restrict (limit flow through the junction)',
     estrangularLabel: 'Restrict the junction (diameter)',
     // Flow generator (Source/Demand)

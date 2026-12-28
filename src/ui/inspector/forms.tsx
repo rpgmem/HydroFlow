@@ -641,6 +641,18 @@ export function BombaForm({ props, emExecucao, upd, u, projeto, pecaId, dispatch
             {t('form.revezamento')}
           </Switch>
         )}
+        {/* Válvula de retenção na linha (#91): parada, a bomba não deixa a água voltar. */}
+        <Switch
+          checked={props.retencao ?? false}
+          disabled={emExecucao}
+          ariaLabel={t('form.retencaoBombaLabel')}
+          onChange={(v) => upd({ retencao: v || undefined })}
+        >
+          {t('form.retencaoBomba')}
+        </Switch>
+        <p className="telemetry" style={{ marginTop: -4 }}>
+          {t('form.retencaoBombaDica')}
+        </p>
       </Avancado>
       )}
     </>

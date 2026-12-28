@@ -113,6 +113,7 @@ export function projetoExemplo(): ProjetoSimulacao {
           npshRequerido: 4.8,
           sensores: ['boia_eletronica_c1', 'boia_eletronica_inferior'],
           ligada: false,
+          retencao: true, // retenção no recalque, como numa instalação real: parada, o superior não volta pela bomba
           revezamento: true,
         } as PropsBomba,
         rotulo: 'Bomba Recalque',
@@ -183,6 +184,7 @@ export function projetoExemplo(): ProjetoSimulacao {
           npshRequerido: 4.2,
           sensores: ['boia_eletronica_c2'],
           ligada: false,
+          retencao: true,
         } as PropsBomba,
         rotulo: 'Bomba Incêndio',
       },

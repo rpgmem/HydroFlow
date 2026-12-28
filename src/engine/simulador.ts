@@ -65,6 +65,7 @@ import {
   calcularBomba,
   calcularConsumo,
   calcularFonte,
+  calcularPassagemBomba,
   calcularTubo,
   coletarCadeiaTubos,
   hfTubosM,
@@ -314,7 +315,10 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
   // passa por esses canos). Os já resolvidos pela rede de junções são pulados.
   for (const p of proj.pecas) {
     if (driversResolvidos.has(p.id)) continue;
-    if (isBomba(p)) vazoesM3[p.id] = calcularBomba(idx, p, g, u, tempoAtual, fluxos, vazoesM3, consumoInsuficiente, bombasASeco, atrito, modeloAtrito, muPas);
+    if (isBomba(p))
+      vazoesM3[p.id] = p.props.ligada
+        ? calcularBomba(idx, p, g, u, tempoAtual, fluxos, vazoesM3, consumoInsuficiente, bombasASeco, atrito, modeloAtrito, muPas)
+        : calcularPassagemBomba(idx, p, g, u, fluxos, vazoesM3, refluxos, atrito, modeloAtrito, muPas); // parada: escoa por gravidade através dela (#91)
     else if (isFonte(p)) vazoesM3[p.id] = (vazoesM3[p.id] ?? 0) + calcularFonte(idx, p, u, tempoAtual, fluxos, vazoesM3, conexoesFonteResolvidas);
     else if (isConsumo(p)) vazoesM3[p.id] = calcularConsumo(idx, p, g, u, tempoAtual, fluxos, vazoesM3, atrito, modeloAtrito, muPas);
     else if (isAlivio(p)) vazoesM3[p.id] = calcularAlivio(idx, p, g, u, fluxos, vazoesM3, aliviosAtivos, atrito, modeloAtrito, muPas);
