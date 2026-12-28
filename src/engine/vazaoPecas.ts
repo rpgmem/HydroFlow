@@ -19,6 +19,7 @@ import {
   HW_C_PADRAO,
   type ModeloAtrito,
   curvaBomba,
+  vazaoSerieM3,
 } from './hidraulica';
 import { RUGOSIDADE_PADRAO_MM, pressaoHidrostaticaKPa, colunaPressaoM } from './fisica';
 import { metrosPorComprimento } from '../domain/unidades';
@@ -36,9 +37,9 @@ export function calcularTubo(
   atrito: boolean,
   modelo: ModeloAtrito,
   muPas: number,
-  comprimentoOverrideM?: number,
+  cadeia?: string[],
 ): number {
-  const { registro, boia, checkValve, diametro, ladrao } = tubo.props;
+  const { registro, boia, diametro, ladrao } = tubo.props;
   if (registro && !registro.aberto) return 0; // registro fechado
 
   const up = idx.resolverReservatorio(tubo.id, 'up', true);
@@ -48,16 +49,27 @@ export function calcularTubo(
   if (!up) return 0;
 
   const kL = metrosPorComprimento(u);
-  const areaM2 = areaTuboM2(diametro);
-  // Vazão a partir de uma carga `dh` (m) pela lei de vazão (Torricelli/atrito).
-  // `comprimentoOverrideM` (m) permite à cadeia usar o comprimento SOMADO dos tubos em série; senão usa o comprimento do próprio tubo.
-  const lengthM = comprimentoOverrideM ?? (tubo.props.comprimento ?? COMPRIMENTO_PADRAO_M) * kL;
+  // `cadeia`: os tubos em série entre os dois reservatórios (#89). A vazão soma as perdas de cada tubo; as tomadas são as dos tubos que tocam cada
+  // reservatório; uma retenção em qualquer tubo bloqueia o refluxo. Sem `cadeia`, é o próprio tubo.
+  const tubos = cadeia && cadeia.length > 0 ? cadeia : [tubo.id];
+  const pecasCadeia = tubos.map((id) => idx.porId.get(id) as PecaDe<'tubo'>);
   const vazaoDe = (dh: number): number =>
-    vazaoGravidadeM3(atrito, areaM2, diametro, lengthM, tubo.props.coefC ?? HW_C_PADRAO, dh, g, {
-      modelo,
-      rugosidadeMM: tubo.props.rugosidade ?? RUGOSIDADE_PADRAO_MM,
-      muPas,
-    });
+    tubos.length > 1
+      ? capacidadeSerieM3(idx, tubos, dh, g, u, atrito, modelo, muPas)
+      : vazaoGravidadeM3(atrito, areaTuboM2(diametro), diametro, (tubo.props.comprimento ?? COMPRIMENTO_PADRAO_M) * kL, tubo.props.coefC ?? HW_C_PADRAO, dh, g, {
+          modelo,
+          rugosidadeMM: tubo.props.rugosidade ?? RUGOSIDADE_PADRAO_MM,
+          muPas,
+        });
+  const checkValve = pecasCadeia.some((t) => t.props.checkValve);
+  // Altura do bocal no reservatório `resId` (relativa à base): a do tubo da cadeia ligado a ele — `alturaEntrada` se o tubo sai dele, `alturaSaida` se entra.
+  const tomadaEm = (resId: string, padrao: number): number => {
+    for (const t of pecasCadeia) {
+      if ((idx.entrada.get(t.id) ?? []).some((c) => c.origem === resId)) return t.props.alturaEntrada ?? 0;
+      if ((idx.saida.get(t.id) ?? []).some((c) => c.destino === resId)) return t.props.alturaSaida ?? 0;
+    }
+    return padrao;
+  };
 
   // Tubo ladrão: só escoa o EXCEDENTE acima do nível de acionamento (a coluna acima do lábio é a carga que empurra o transbordo — autolimitante).
   if (ladrao && Number.isFinite(ladrao.nivel)) {
@@ -75,8 +87,8 @@ export function calcularTubo(
   if (!down && (idx.saida.get(tubo.id)?.length ?? 0) > 0) return 0;
 
   // Altura em que o tubo toca cada reservatório (relativa à base). Uma tomada em altura só escoa a água ACIMA dela.
-  const alturaEnt = tubo.props.alturaEntrada ?? 0;
-  const alturaSai = tubo.props.alturaSaida ?? 0;
+  const alturaEnt = tomadaEm(up.id, tubo.props.alturaEntrada ?? 0);
+  const alturaSai = down ? tomadaEm(down.id, tubo.props.alturaSaida ?? 0) : (tubo.props.alturaSaida ?? 0);
   const nivelUp = up.props.nivel ?? 0;
   const nivelDown = down?.props.nivel ?? 0;
 
@@ -178,6 +190,39 @@ export function hfTubosM(
     }
   }
   return hf;
+}
+
+/**
+ * Capacidade (m³/s) de uma lista de tubos EM SÉRIE sob a carga `deltaHm` (#89): um tubo usa a própria lei; vários somam as perdas de cada um (comprimento,
+ * diâmetro e material próprios), com a velocidade de saída pela menor seção. Antes a série virava o comprimento total com o diâmetro do mais fino.
+ */
+export function capacidadeSerieM3(
+  idx: GrafoIndex,
+  tubos: string[],
+  deltaHm: number,
+  g: number,
+  u: Unidades,
+  atrito: boolean,
+  modelo: ModeloAtrito,
+  muPas: number,
+): number {
+  const ts = tubos.map((id) => idx.porId.get(id)).filter((t): t is PecaDe<'tubo'> => !!t && isTubo(t));
+  if (ts.length === 0) return Infinity;
+  if (ts.length === 1) {
+    const t = ts[0]!;
+    return vazaoGravidadeM3(
+      atrito,
+      areaTuboM2(t.props.diametro),
+      t.props.diametro,
+      (t.props.comprimento ?? COMPRIMENTO_PADRAO_M) * metrosPorComprimento(u),
+      t.props.coefC ?? HW_C_PADRAO,
+      deltaHm,
+      g,
+      { modelo, rugosidadeMM: t.props.rugosidade ?? RUGOSIDADE_PADRAO_MM, muPas },
+    );
+  }
+  const areaMin = Math.min(...ts.map((t) => areaTuboM2(t.props.diametro)));
+  return vazaoSerieM3(areaMin, deltaHm, g, atrito ? (q) => hfTubosM(idx, tubos, q, u, g, modelo, muPas) : undefined);
 }
 
 export function calcularBomba(
@@ -316,27 +361,8 @@ export function calcularAlivio(
   }
   const diamOrificio = valvula.props.diametro ?? DIAMETRO_ALIVIO_PADRAO_MM;
   let q = areaTuboM2(diamOrificio) * Math.sqrt(2 * g * excessoM); // Torricelli pelo orifício
-  // Cano de alimentação também estrangula (como no consumo).
-  if (cp.tubos.length > 0) {
-    let capMin = Infinity;
-    for (const tid of cp.tubos) {
-      const t = idx.porId.get(tid);
-      if (t && isTubo(t)) {
-        const cap = vazaoGravidadeM3(
-          atrito,
-          areaTuboM2(t.props.diametro),
-          t.props.diametro,
-          (t.props.comprimento ?? COMPRIMENTO_PADRAO_M) * kL,
-          t.props.coefC ?? HW_C_PADRAO,
-          excessoM,
-          g,
-          { modelo, rugosidadeMM: t.props.rugosidade ?? RUGOSIDADE_PADRAO_MM, muPas },
-        );
-        capMin = Math.min(capMin, cap);
-      }
-    }
-    q = Math.min(q, capMin);
-  }
+  // Cano de alimentação também estrangula (como no consumo), em série (#89).
+  if (cp.tubos.length > 0) q = Math.min(q, capacidadeSerieM3(idx, cp.tubos, excessoM, g, u, atrito, modelo, muPas));
   reivindicar(q);
   if (q > 0) {
     fluxos.push({ origem: cp.res.id, destino: null, vazao: q });
@@ -418,27 +444,10 @@ export function calcularConsumo(
   const kL = metrosPorComprimento(u);
 
   let q = vazaoParaM3(valorNoTempo(consumo.props.gerador, tempo), u);
-  // Realismo: a saída é limitada pela CAPACIDADE do cano mais estreito no caminho (Torricelli pelo diâmetro e pela carga). Canos finos estrangulam.
+  // Realismo: a saída é limitada pela CAPACIDADE dos canos do caminho, em série (#89): a carga é uma só, e as perdas de cada cano se somam.
   if (cp.tubos.length > 0) {
     const headM = cargaM(up, kL); // carga do reservatório até a saída (cota 0)
-    let capMin = Infinity;
-    for (const tid of cp.tubos) {
-      const t = idx.porId.get(tid);
-      if (t && isTubo(t)) {
-        const cap = vazaoGravidadeM3(
-          atrito,
-          areaTuboM2(t.props.diametro),
-          t.props.diametro,
-          (t.props.comprimento ?? COMPRIMENTO_PADRAO_M) * kL,
-          t.props.coefC ?? HW_C_PADRAO,
-          Math.max(0, headM),
-          g,
-          { modelo, rugosidadeMM: t.props.rugosidade ?? RUGOSIDADE_PADRAO_MM, muPas },
-        );
-        capMin = Math.min(capMin, cap);
-      }
-    }
-    q = Math.min(q, capMin);
+    q = Math.min(q, capacidadeSerieM3(idx, cp.tubos, Math.max(0, headM), g, u, atrito, modelo, muPas));
   }
   reivindicar(q); // canos entre o reservatório e o consumo (0 se demanda 0)
   if (q > 0) {

@@ -45,7 +45,6 @@ import {
   volumeMaximoM3,
   VELOCIDADE_MAX_RECOMENDADA_MS,
 } from './geometria';
-import { COMPRIMENTO_PADRAO_M } from './hidraulica';
 import {
   sobrepressaoGolpeKPa,
   celeridadeGolpeMs,
@@ -323,7 +322,7 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
   // Tubos por gravidade / ladrão: só os que ainda não foram atribuídos por um elemento ativo (um cano alimentado por fonte/bomba tem sua vazão dada pelo
   // driver).
   //
-  // Uma CADEIA de tubos em série limitada por reservatórios nas duas pontas carrega UM único fluxo, limitado pelo cano mais estreito (o gargalo). Sem
+  // Uma CADEIA de tubos em série limitada por reservatórios nas duas pontas carrega UM único fluxo: a perda de cada cano soma, e a velocidade de saída é a da menor seção (#89). Sem
   // isso, cada tubo resolveria os mesmos reservatórios e empurraria o próprio fluxo — tubos em série viravam paralelos e a origem drenava N×. Ladrão,
   // registro fechado e descarga ao ambiente/sucção seguem a lógica por tubo.
   for (const p of proj.pecas) {
@@ -338,7 +337,7 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
       if (q < -1e-9) refluxos.push(p.id); // fluxo contrário à seta
       continue;
     }
-    // Cadeia entre dois reservatórios → resolve UMA vez, pelo gargalo (menor diâmetro). Uma boia fechada em qualquer tubo da cadeia interrompe o fluxo.
+    // Cadeia entre dois reservatórios → resolve UMA vez. Uma boia fechada em qualquer tubo da cadeia interrompe o fluxo.
     const cadeia = coletarCadeiaTubos(idx, p.id);
     cadeia.forEach((id) => cadeiaResolvida.add(id));
     const diam = (id: string): number => (idx.porId.get(id) as PecaDe<'tubo'>).props.diametro;
@@ -347,14 +346,10 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
       const b = (idx.porId.get(id) as PecaDe<'tubo'>).props.boia;
       return b !== undefined && !(b.aberta ?? true);
     });
-    // Atrito na cadeia: usa o comprimento SOMADO dos tubos em série (com o diâmetro do gargalo) — perda de carga do trecho inteiro, não só do gargalo.
-    const kLc = metrosPorComprimento(u);
-    const compTotalM = atrito
-      ? cadeia.reduce((s, id) => s + ((idx.porId.get(id) as PecaDe<'tubo'>).props.comprimento ?? COMPRIMENTO_PADRAO_M) * kLc, 0)
-      : undefined;
+    // A cadeia inteira entra no cálculo (#89): perdas somadas tubo a tubo, tomadas dos tubos das pontas, retenção em qualquer tubo.
     const q = boiaFechada
       ? 0
-      : calcularTubo(idx, idx.porId.get(gargalo) as PecaDe<'tubo'>, g, u, fluxos, ladroesAtivos, atrito, modeloAtrito, muPas, compTotalM);
+      : calcularTubo(idx, idx.porId.get(gargalo) as PecaDe<'tubo'>, g, u, fluxos, ladroesAtivos, atrito, modeloAtrito, muPas, cadeia);
     for (const id of cadeia) vazoesM3[id] = q; // toda a cadeia carrega a mesma vazão
     if (q < -1e-9) cadeia.forEach((id) => refluxos.push(id)); // fluxo contrário à seta
   }

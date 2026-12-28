@@ -2,7 +2,14 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
-## [1.68.0] — Curva da bomba pelo ponto nominal
+## [1.69.0] — Tubos em série
+
+### Corrigido
+
+- **Tubos em série** (#89): a cadeia entre dois reservatórios, o trecho entre nós da rede de junções, o caminho do consumo e o da válvula de alívio usavam o comprimento total no diâmetro do cano mais fino (100 m de DN100 + 1 m de DN20 escoava como 101 m de DN20, ~8× menos). Agora a perda de cada cano soma com o seu próprio comprimento, diâmetro e material, e a velocidade de saída é a da menor seção.
+- **Propriedades dos outros canos da cadeia** (#89): a retenção e a altura da tomada só valiam no cano mais fino. Agora a retenção em qualquer cano bloqueia o refluxo, e as tomadas são as dos canos que tocam cada reservatório. Na rede de junções, uma retenção dentro de um trecho passa a bloquear o sentido contra a sua seta.
+
+ — Curva da bomba pelo ponto nominal
 
 ### Corrigido
 
