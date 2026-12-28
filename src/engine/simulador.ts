@@ -10,8 +10,8 @@
  *                                Q = A·v
  *   Δh = (cota + nivel)_origem − (cota + nivel)_destino (sempre a carga hidráulica total; nunca só o nível bruto)
  *   Bomba:   Q = vazaoNominal           (sem curva)
- *            Q = vazaoNominal − k·Δh_lift (com curva), Δh_lift = carga a vencer
- *            Sentido forçado pela conexão, independe do Δh natural.
+ *            Q = base − k·Δh_lift (com curva; ver curvaBomba), Δh_lift = carga a vencer, limitada a vazaoMaxima
+ *            Sentido forçado pela conexão. Ligada, nunca entrega menos que a gravidade passaria por ela parada (#109).
  *   Fonte:   Q = o gerador da fonte no instante (fixo, senoidal, …; externa ao grafo)
  *
  * ORDEM DE AVALIAÇÃO NO tick():
@@ -62,6 +62,7 @@ import {
 import { metrosPorComprimento, UNIDADES_CANONICAS } from '../domain/unidades';
 import { arbitrarBomba, avaliarSensor, avaliarSequencia, boiaAberta, type Decisao } from './arbitragem';
 import { resolverGravidadeComJuncoes } from './redeJuncoes';
+import { curvaBomba } from './hidraulica';
 import { GrafoIndex, cargaM, reservatorioVazio, coletarTubosDeBomba, type FluxoResolvido } from './grafo';
 import {
   calcularAlivio,
@@ -270,6 +271,14 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
     const mon = idx.resolverReservatorio(p.id, 'down');
     if (mon) b.aberta = boiaAberta(b, mon.props.nivel ?? 0, b.aberta ?? true);
   }
+  // A boia da FONTE guarda o estado do mesmo jeito (#109): fecha no máximo, abre no mínimo e mantém entre os dois. Antes era avaliada sempre a partir de
+  // "aberta", e reabria logo abaixo do máximo. Monitora o reservatório que a fonte alimenta (o primeiro, se forem vários).
+  for (const p of proj.pecas) {
+    if (!isFonte(p) || !p.props.boia) continue;
+    const b = p.props.boia;
+    const mon = idx.resolverReservatorio(p.id, 'down');
+    if (mon) b.aberta = boiaAberta(b, mon.props.nivel ?? 0, b.aberta ?? true);
+  }
 
   // ---- (3) Cálculo de vazão de cada aresta condutora (em m³/s) ---------
   // As magnitudes do projeto são canônicas (SI); o motor ignora a preferência
@@ -319,11 +328,34 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
   // passa por esses canos). Os já resolvidos pela rede de junções são pulados.
   for (const p of proj.pecas) {
     if (driversResolvidos.has(p.id)) continue;
-    if (isBomba(p))
-      vazoesM3[p.id] = p.props.ligada
-        ? calcularBomba(idx, p, g, u, tempoAtual, fluxos, vazoesM3, consumoInsuficiente, bombasASeco, atrito, modeloAtrito, muPas)
-        : calcularPassagemBomba(idx, p, g, u, fluxos, vazoesM3, refluxos, atrito, modeloAtrito, muPas); // parada: escoa por gravidade através dela (#91)
-    else if (isFonte(p)) vazoesM3[p.id] = (vazoesM3[p.id] ?? 0) + calcularFonte(idx, p, u, tempoAtual, fluxos, vazoesM3, conexoesFonteResolvidas);
+    if (isBomba(p)) {
+      if (!p.props.ligada) {
+        vazoesM3[p.id] = calcularPassagemBomba(idx, p, g, u, fluxos, vazoesM3, refluxos, atrito, modeloAtrito, muPas); // parada: escoa por gravidade (#91)
+        continue;
+      }
+      // Ligada, a bomba nunca entrega menos do que a gravidade passaria por ela parada (#109): com a sucção muito acima do recalque, o teto da curva
+      // (vazaoMaxima) ficava abaixo da passagem. Os dois cálculos rodam em rascunho e vale o de maior vazão.
+      const ligadaFluxos: FluxoResolvido[] = [];
+      const ligadaVazoes = { ...vazoesM3 };
+      const ligadaInsuf: string[] = [];
+      const ligadaSeco: string[] = [];
+      const qLigada = calcularBomba(idx, p, g, u, tempoAtual, ligadaFluxos, ligadaVazoes, ligadaInsuf, ligadaSeco, atrito, modeloAtrito, muPas);
+      // Só para a bomba com curva: a bomba ideal (sem altura) dá a vazão fixa que o usuário pediu.
+      const passFluxos: FluxoResolvido[] = [];
+      const passVazoes = { ...vazoesM3 };
+      const qPassagem = curvaBomba(p.props).k > 0 ? calcularPassagemBomba(idx, p, g, u, passFluxos, passVazoes, [], atrito, modeloAtrito, muPas) : 0;
+      if (qPassagem > qLigada + 1e-12) {
+        fluxos.push(...passFluxos);
+        Object.assign(vazoesM3, passVazoes);
+        vazoesM3[p.id] = qPassagem;
+      } else {
+        fluxos.push(...ligadaFluxos);
+        Object.assign(vazoesM3, ligadaVazoes);
+        consumoInsuficiente.push(...ligadaInsuf);
+        bombasASeco.push(...ligadaSeco);
+        vazoesM3[p.id] = qLigada;
+      }
+    } else if (isFonte(p)) vazoesM3[p.id] = (vazoesM3[p.id] ?? 0) + calcularFonte(idx, p, u, tempoAtual, fluxos, vazoesM3, conexoesFonteResolvidas);
     else if (isConsumo(p)) vazoesM3[p.id] = calcularConsumo(idx, p, g, u, tempoAtual, fluxos, vazoesM3, atrito, modeloAtrito, muPas);
     else if (isAlivio(p)) vazoesM3[p.id] = calcularAlivio(idx, p, g, u, fluxos, vazoesM3, aliviosAtivos, atrito, modeloAtrito, muPas);
   }

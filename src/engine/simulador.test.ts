@@ -2784,3 +2784,56 @@ describe('cadeias e saídas', () => {
     expect(r.colunaRompida).not.toContain('t');
   });
 });
+
+// ===========================================================================
+// Controles: histerese da boia da fonte, bomba ligada ≥ passagem parada (#109)
+// ===========================================================================
+describe('controles da fonte e da bomba', () => {
+  it('a boia da fonte fecha no máximo e só reabre no mínimo', () => {
+    let p = projeto(
+      [
+        fonte('F', { gerador: { perfil: 'fixo', vazao: 0.01 }, boia: { nivelMinimo: 1, nivelMaximo: 2 } }),
+        res('A', { nivel: 1.95, alturaMaxima: 5, largura: 1, comprimento: 1 }),
+        consumo('C', { gerador: { perfil: 'fixo', vazao: 0.01 }, aberto: true }),
+      ],
+      [criarConexao('F', 'A'), criarConexao('A', 'C')],
+    );
+    // Fonte 0,02 m³/s e consumo 0,01 m³/s num tanque de 1 m² (dt 0,1): sobe até 2, a boia fecha e o nível desce até 1 antes de reabrir.
+    p.pecas[0] = fonte('F', { gerador: { perfil: 'fixo', vazao: 0.02 }, boia: { nivelMinimo: 1, nivelMaximo: 2 } });
+    let reabriuAcimaDoMinimo = false;
+    let fechou = false;
+    let reabriu = false;
+    for (let i = 0; i < 1500; i++) {
+      const r = tick(p, i);
+      const nivel = (r.projeto.pecas.find((x) => x.id === 'A')!.props as PropsReservatorio).nivel ?? 0;
+      if ((r.vazoes['F'] ?? 0) === 0) fechou = true;
+      else if (fechou && !reabriu) {
+        // O tick em que a fonte volta a encher: o nível tem de estar no mínimo.
+        reabriu = true;
+        if (nivel > 1.01) reabriuAcimaDoMinimo = true;
+      }
+      p = r.projeto;
+    }
+    expect(fechou).toBe(true);
+    expect(reabriu).toBe(true);
+    expect(reabriuAcimaDoMinimo).toBe(false);
+  });
+
+  it('ligada, a bomba não entrega menos do que parada', () => {
+    const cen = (ligada: boolean) =>
+      projeto(
+        [
+          res('S', { cota: 50, nivel: 1 }),
+          tubo('s'),
+          bomba('P', { ligada, vazaoNominal: 0.01, alturaNominal: 10, alturaFechamento: 20, vazaoMaxima: 0.012 }),
+          tubo('r'),
+          res('D', {}),
+        ],
+        [criarConexao('S', 's'), criarConexao('s', 'P'), criarConexao('P', 'r'), criarConexao('r', 'D')],
+      );
+    const parada = tick(cen(false)).vazoes['P'] ?? 0;
+    const ligada = tick(cen(true)).vazoes['P'] ?? 0;
+    expect(parada).toBeGreaterThan(0.012);
+    expect(ligada).toBeCloseTo(parada, 12);
+  });
+});

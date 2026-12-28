@@ -24,7 +24,6 @@ import { curvaBomba, vazaoBombaOperacao, vazaoGravidadeM3, vazaoSerieM3, COMPRIM
 import { RUGOSIDADE_PADRAO_MM } from './fisica';
 import { metrosPorComprimento } from '../domain/unidades';
 import { reservatorioVazio, type FluxoResolvido, type GrafoIndex } from './grafo';
-import { boiaAberta } from './arbitragem';
 import { hfTubosM } from './vazaoPecas';
 import { valorNoTempo } from '../domain/geradorVazao';
 
@@ -292,7 +291,7 @@ export function resolverGravidadeComJuncoes(
         const vazaoFonte = valorNoTempo(pe.props.gerador, tempo);
         let qUser = saidas.length > 1 ? (c.vazaoAlocada ?? 0) : (c.vazaoAlocada ?? vazaoFonte);
         const alvo = idx.resolverFluxo(c.destino, 'down').res;
-        if (pe.props.boia && alvo && !boiaAberta(pe.props.boia, alvo.props.nivel ?? 0, true)) qUser = 0;
+        if (pe.props.boia && alvo && !(pe.props.boia.aberta ?? true)) qUser = 0; // estado do passo 2b (#109)
         q = vazaoParaM3(Math.max(0, qUser), u); // fonte injeta
         if (q > 0) ofertasTerm.push({ origem: null, vol: q, no: noAtar }); // vem do ambiente
         injecao.set(noAtar, (injecao.get(noAtar) ?? 0) + q);

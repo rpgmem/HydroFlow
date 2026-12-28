@@ -2,7 +2,13 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
-## [1.78.0] — Cadeias e saídas
+## [1.79.0] — Controles da fonte e da bomba
+
+### Corrigido
+
+- **Controles** (#109): a boia da fonte passa a guardar o estado como a do tubo: fecha no máximo e só reabre no mínimo (antes reabria logo abaixo do máximo). Uma bomba com curva, ligada, não entrega menos do que a gravidade passaria por ela parada: com a sucção muito acima do recalque, o teto (`vazaoMaxima`) ficava abaixo da passagem. Comentários da curva atualizados.
+
+ — Cadeias e saídas
 
 ### Corrigido
 
