@@ -493,7 +493,7 @@ export function BombaForm({ props, emExecucao, upd, u, projeto, pecaId, dispatch
   const modelo = modeloBombaPorId(props.modeloBomba);
   const escolherModelo = (id: string): void => {
     const m = modeloBombaPorId(id);
-    if (m) upd({ modeloBomba: m.id, vazaoNominal: m.vazaoNominal, alturaNominal: m.alturaNominal, alturaFechamento: m.alturaFechamento, npshRequerido: m.npshRequerido });
+    if (m) upd({ modeloBomba: m.id, vazaoNominal: m.vazaoNominal, alturaNominal: m.alturaNominal, alturaFechamento: m.alturaFechamento, vazaoMaxima: m.vazaoMaxima, npshRequerido: m.npshRequerido });
     else upd({ modeloBomba: undefined });
   };
   return (
@@ -532,6 +532,7 @@ export function BombaForm({ props, emExecucao, upd, u, projeto, pecaId, dispatch
               uVazao: u.vazao,
               altura: exibirComprimento(modelo.alturaNominal, projeto.unidades).toFixed(1),
               fechamento: exibirComprimento(modelo.alturaFechamento, projeto.unidades).toFixed(1),
+              maxima: exibirVazao(modelo.vazaoMaxima, projeto.unidades).toFixed(2),
               uComp: u.comp,
               npsh: modelo.npshRequerido !== undefined
                 ? `${exibirComprimento(modelo.npshRequerido, projeto.unidades).toFixed(1)} ${u.comp}`
@@ -568,6 +569,18 @@ export function BombaForm({ props, emExecucao, upd, u, projeto, pecaId, dispatch
           />
           <p className="telemetry" style={{ marginTop: -4 }}>
             {t('form.alturaFechamentoDica')}
+          </p>
+          {/* Vazão máxima: o teto da bomba, somadas as saídas (#99). */}
+          <Num
+            label={t('form.vazaoMaxima')}
+            unidade={u.vazao}
+            unidades={projeto.unidades}
+            dim="vazao"
+            value={props.vazaoMaxima ?? 0}
+            onChange={(v) => upd({ vazaoMaxima: v > 0 ? v : undefined, modeloBomba: undefined })}
+          />
+          <p className="telemetry" style={{ marginTop: -4 }}>
+            {t('form.vazaoMaximaDica')}
           </p>
         </>
         )

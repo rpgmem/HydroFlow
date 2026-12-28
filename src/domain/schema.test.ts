@@ -247,3 +247,13 @@ describe('bomba de catálogo sem altura de fechamento (#88)', () => {
     expect((r.projeto.pecas.find((x) => x.id === 'P')!.props as { alturaFechamento?: number }).alturaFechamento).toBe(30);
   });
 });
+
+describe('bomba de catálogo sem vazão máxima (#99)', () => {
+  it('recebe a do modelo ao carregar, mesmo já tendo a altura de fechamento', () => {
+    const p = projetoMinimo();
+    p.pecas.push({ id: 'P', tipo: 'bomba', x: 0, y: 0, props: { vazaoNominal: 8 / 3600, alturaNominal: 18, alturaFechamento: 30, modeloBomba: 'sup-centr-1-0', sensores: [] } });
+    const r = carregarProjetoDeTexto(JSON.stringify(p));
+    if (!r.ok) throw new Error(JSON.stringify(r.erros));
+    expect((r.projeto.pecas.find((x) => x.id === 'P')!.props as { vazaoMaxima?: number }).vazaoMaxima).toBeCloseTo(12 / 3600, 12);
+  });
+});

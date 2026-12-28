@@ -2,7 +2,13 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
-## [1.72.0] — Passo de tempo e tomadas
+## [1.73.0] — Vazão máxima da bomba
+
+### Corrigido
+
+- **Teto da bomba** (#99): com pouca altura a vencer, a curva linear seguia até a vazão em altura zero, entre 1,01× e 1,56× a vazão máxima publicada pelo fabricante (o Multiestágio 5,0 CV chegava a 34 m³/h para uma faixa que termina em 22). A nova `vazaoMaxima` limita a soma das saídas, também na rede de junções. Os modelos do catálogo a trazem do fim da faixa, e os projetos salvos recebem o valor ao carregar.
+
+ — Passo de tempo e tomadas
 
 ### Corrigido
 

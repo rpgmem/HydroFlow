@@ -278,7 +278,7 @@ export function calcularBomba(
   // ou Qn/m). Assim a altura de fechamento é a mesma em toda saída — antes cada saída usava o k cheio sobre a parcela, e ela caía para Hn/m.
   const curva = curvaBomba(bomba.props);
   const parcelas = abertas.map(({ c }) => c.vazaoAlocada ?? bomba.props.vazaoNominal / m);
-  let total = 0;
+  const saidas: { dp: (typeof abertas)[number]['dp']; destino: string | null; q: number }[] = [];
   for (const [i, { dp }] of abertas.entries()) {
     const base = parcelas[i]!;
     const s = bomba.props.vazaoNominal > 0 ? base / bomba.props.vazaoNominal : 0;
@@ -305,8 +305,15 @@ export function calcularBomba(
       destino = null; // consumo descarta a água (dreno para o ambiente)
       if (demanda > base + 1e-9) consumoInsuficiente.push(cons.id);
     }
-    const q = vazaoParaM3(Math.max(0, qUser), u); // bomba não gera vazão negativa
-
+    saidas.push({ dp, destino, q: vazaoParaM3(Math.max(0, qUser), u) }); // bomba não gera vazão negativa
+  }
+  // Teto da bomba (#99): a soma das saídas não passa da vazão máxima; acima dela, cada saída é reduzida na mesma proporção.
+  const soma = saidas.reduce((s, x) => s + x.q, 0);
+  const tetoM3 = bomba.props.vazaoMaxima !== undefined ? vazaoParaM3(bomba.props.vazaoMaxima, u) : Infinity;
+  const fator = soma > tetoM3 && soma > 0 ? tetoM3 / soma : 1;
+  let total = 0;
+  for (const { dp, destino, q: q0 } of saidas) {
+    const q = q0 * fator;
     if (q > 0) {
       fluxos.push({ origem: up.id, destino, vazao: q });
       anotarTubos(vazoes, dp.tubos, q); // canos desta saída

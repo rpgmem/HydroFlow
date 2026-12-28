@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CATALOGO_BOMBAS, GRUPOS_BOMBA, alturaFechamentoDaFaixa, modeloBombaPorId } from './bombasCatalogo';
+import { CATALOGO_BOMBAS, GRUPOS_BOMBA, alturaFechamentoDaFaixa, modeloBombaPorId, vazaoMaximaDaFaixa } from './bombasCatalogo';
 import { curvaBomba } from '../engine/hidraulica';
 
 describe('catálogo de bombas', () => {
@@ -75,5 +75,13 @@ describe('curva do catálogo pela faixa de operação (#88)', () => {
       expect(Math.abs(q(ha) - qa) / qa, `${m.id} @${ha} m`).toBeLessThan(0.2);
       expect(Math.abs(q(hb) - qb) / qb, `${m.id} @${hb} m`).toBeLessThan(0.2);
     }
+  });
+});
+
+describe('vazão máxima do catálogo (#99)', () => {
+  it('é o extremo de maior vazão da faixa, e cobre a vazão nominal', () => {
+    expect(vazaoMaximaDaFaixa('8 a 22 m³/h @ 75 a 35 m')).toBeCloseTo(22 / 3600, 12);
+    expect(vazaoMaximaDaFaixa('formato livre')).toBeUndefined();
+    for (const m of CATALOGO_BOMBAS) expect(m.vazaoMaxima).toBeGreaterThanOrEqual(m.vazaoNominal);
   });
 });
