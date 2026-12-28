@@ -2,7 +2,13 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
-## [1.77.0] — Limite do passo em grupo
+## [1.77.1] — Licença
+
+### Adicionado
+
+- **Licença** (#113): o projeto passa a ser distribuído sob a GNU AGPL v3 ou posterior (`LICENSE`, `package.json` e README).
+
+ — Limite do passo em grupo
 
 ### Corrigido
 
