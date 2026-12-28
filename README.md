@@ -220,3 +220,7 @@ Export/import manual via `.json`: **Salvar** baixa `{nome}.json`; **Carregar** v
 CFD real (Navier-Stokes) · evaporação · reservatórios de seção variável (cone, esfera) · prioridade manual entre sensores · backend/nuvem · app mobile/desktop nativo.
 
 Ver [`CHANGELOG.md`](./CHANGELOG.md) para a evolução.
+
+## Licença
+
+[GNU AGPL v3 ou posterior](./LICENSE) (`AGPL-3.0-or-later`), a mesma do Free Form Certificate. Código de terceiros sob MIT, BSD ou Unlicense pode ser incorporado mantendo o aviso de licença original; código só GPL-2.0 (sem "ou posterior") não é compatível.
