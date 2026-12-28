@@ -471,20 +471,41 @@ function aplicarFluxos(
     return p && isReservatorio(p) ? areaSecaoM2(p.props, u) : 0;
   };
   const kL = metrosPorComprimento(u);
-  const tetoGravidade = (f: FluxoResolvido): number => {
-    if (!f.limite || !f.origem) return Infinity;
-    const a1 = areaDe(f.origem);
-    const a2 = areaDe(f.destino);
-    const eq = f.limite.nivela && a2 > 0 ? (f.limite.dhM * a1 * a2) / (a1 + a2) : f.limite.dhM * a1;
-    const acimaBocal = Math.max(0, (volume.get(f.origem) ?? 0) - a1 * f.limite.tomada * kL);
-    return Math.min(eq, acimaBocal);
+  // 1) Volume pedido por fluxo no passo, já com o teto da rede de junções (#100).
+  const vols = fluxos.map((f) => Math.min(f.vazao * dt, f.volMaxM3 ?? Infinity));
+  // 2) Teto de cada GRUPO de fluxos por gravidade (#107): os fluxos do mesmo par origem→destino dividem o volume que nivela o par, e os que saem pelo
+  //    mesmo bocal dividem a água acima dele, na proporção do que pediram. Antes cada tubo em paralelo recebia o teto inteiro e os níveis se cruzavam.
+  const limitarGrupo = (chave: (f: FluxoResolvido) => string | null, teto: (f: FluxoResolvido) => number): void => {
+    const grupos = new Map<string, number[]>();
+    fluxos.forEach((f, i) => {
+      const k = f.limite && f.origem ? chave(f) : null;
+      if (k !== null) grupos.set(k, [...(grupos.get(k) ?? []), i]);
+    });
+    for (const idxs of grupos.values()) {
+      const pedido = idxs.reduce((s, i) => s + vols[i]!, 0);
+      const t = teto(fluxos[idxs[0]!]!);
+      if (pedido > t && pedido > 0) for (const i of idxs) vols[i] = (vols[i]! * t) / pedido;
+    }
   };
+  limitarGrupo(
+    (f) => `${f.origem}>${f.destino ?? ''}>${f.limite!.nivela}`,
+    (f) => {
+      const a1 = areaDe(f.origem);
+      const a2 = areaDe(f.destino);
+      return f.limite!.nivela && a2 > 0 ? (f.limite!.dhM * a1 * a2) / (a1 + a2) : f.limite!.dhM * a1;
+    },
+  );
+  limitarGrupo(
+    (f) => `${f.origem}@${f.limite!.tomada}`,
+    (f) => Math.max(0, (volume.get(f.origem!) ?? 0) - areaDe(f.origem) * f.limite!.tomada * kL),
+  );
 
-  // Limita saídas para não drenar abaixo de zero: escala proporcionalmente quando a soma das saídas de um reservatório excede seu volume disponível.
+  // 3) Limita saídas para não drenar abaixo de zero: escala proporcionalmente quando a soma dos volumes JÁ LIMITADOS de um reservatório excede o que ele
+  //    tem (#107: com as vazões sem limite, um tubo quase nivelado cortava à toa o consumo ao lado).
   const saidaPorRes = new Map<string, number>();
-  for (const f of fluxos) {
-    if (f.origem) saidaPorRes.set(f.origem, (saidaPorRes.get(f.origem) ?? 0) + f.vazao * dt);
-  }
+  fluxos.forEach((f, i) => {
+    if (f.origem) saidaPorRes.set(f.origem, (saidaPorRes.get(f.origem) ?? 0) + vols[i]!);
+  });
   const escala = new Map<string, number>();
   for (const [id, saidaVol] of saidaPorRes) {
     const disp = volume.get(id) ?? 0;
@@ -492,9 +513,8 @@ function aplicarFluxos(
   }
 
   // Aplica cada fluxo (com escala na origem).
-  for (const f of fluxos) {
-    const fator = f.origem ? (escala.get(f.origem) ?? 1) : 1;
-    const vol = Math.min(f.vazao * dt * fator, tetoGravidade(f), f.volMaxM3 ?? Infinity);
+  for (const [i, f] of fluxos.entries()) {
+    const vol = vols[i]! * (f.origem ? (escala.get(f.origem) ?? 1) : 1);
     if (f.origem) volume.set(f.origem, (volume.get(f.origem) ?? 0) - vol);
     if (f.destino && volume.has(f.destino)) {
       volume.set(f.destino, (volume.get(f.destino) ?? 0) + vol);

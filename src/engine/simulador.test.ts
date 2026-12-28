@@ -2685,3 +2685,40 @@ describe('junção mais estreita que os tubos', () => {
     expect(estreita.vazoes['t1']! / comTubos.vazoes['t1']!).toBeCloseTo(1, 3);
   });
 });
+
+// ===========================================================================
+// Limite do passo: tubos em paralelo, escala depois do limite, ladrão (#107)
+// ===========================================================================
+describe('limite do passo em grupo', () => {
+  const nivel = (r: ReturnType<typeof tick>, id: string): number => (r.projeto.pecas.find((x) => x.id === id)!.props as PropsReservatorio).nivel ?? 0;
+  const tanque = (id: string, n: number): Peca => res(id, { largura: 1, comprimento: 1, nivel: n, alturaMaxima: 10 });
+  const comDt = (p: ProjetoSimulacao, dt: number): ProjetoSimulacao => {
+    p.configuracaoSimulacao = { ...p.configuracaoSimulacao, dt };
+    return p;
+  };
+
+  it('tubos em paralelo dividem o volume que nivela o par', () => {
+    for (const n of [2, 3]) {
+      const tubos = Array.from({ length: n }, (_, i) => tubo(`t${i}`));
+      const con = tubos.flatMap((t) => [criarConexao('A', t.id), criarConexao(t.id, 'B')]);
+      const r = tick(comDt(projeto([tanque('A', 2), ...tubos, tanque('B', 0)], con), 50));
+      expect(nivel(r, 'A')).toBeCloseTo(1, 9);
+      expect(nivel(r, 'B')).toBeCloseTo(1, 9);
+    }
+  });
+
+  it('um tubo quase nivelado não corta o consumo ao lado', () => {
+    const cons = { id: 'C', tipo: 'consumo', x: 0, y: 0, props: { gerador: { perfil: 'fixo', vazao: 0.001 }, aberto: true } } as Peca;
+    const sem = tick(comDt(projeto([tanque('A', 0.1), cons], [criarConexao('A', 'C')]), 50));
+    const com = tick(comDt(projeto([tanque('A', 0.1), cons, tubo('t', { diametro: 200 }), tanque('B', 0.099)], [criarConexao('A', 'C'), criarConexao('A', 't'), criarConexao('t', 'B')]), 50));
+    expect(nivel(sem, 'A')).toBeCloseTo(0.05, 9);
+    // O consumo leva os mesmos 0,05 m³; o tubo leva só o que nivela A e B (0,0005 m³, metade da diferença de 1 mm).
+    expect(nivel(com, 'A')).toBeCloseTo(0.05 - 0.0005, 9);
+    expect(nivel(com, 'B')).toBeCloseTo(0.0995, 9);
+  });
+
+  it('o ladrão drena só o excedente acima da borda', () => {
+    const r = tick(comDt(projeto([tanque('A', 1.01), tubo('l', { ladrao: { nivel: 1 } })], [criarConexao('A', 'l')]), 10));
+    expect(nivel(r, 'A')).toBeCloseTo(1, 9);
+  });
+});
