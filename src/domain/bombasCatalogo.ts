@@ -39,6 +39,8 @@ export interface ModeloBomba {
   faixa: string;
   /** Altura de fechamento (m): onde a reta dos extremos da `faixa` zera a vazão. Derivada da faixa. */
   alturaFechamento: number;
+  /** Vazão máxima (m³/s): o extremo de maior vazão da `faixa`, onde a bomba deixa de operar (#99). Derivada da faixa. */
+  vazaoMaxima: number;
 }
 
 /**
@@ -46,12 +48,23 @@ export interface ModeloBomba {
  * quando a faixa não segue o formato.
  */
 export function alturaFechamentoDaFaixa(faixa: string): number | undefined {
+  const f = extremosDaFaixa(faixa);
+  if (!f) return undefined;
+  const k = (f.qb - f.qa) / (f.ha - f.hb); // m³/h por m
+  return f.ha + f.qa / k;
+}
+
+/** Vazão máxima (m³/s) de uma faixa "Qa a Qb m³/h @ Ha a Hb m": o `Qb` (#99). undefined quando a faixa não segue o formato. */
+export function vazaoMaximaDaFaixa(faixa: string): number | undefined {
+  const f = extremosDaFaixa(faixa);
+  return f ? f.qb / 3600 : undefined;
+}
+
+function extremosDaFaixa(faixa: string): { qa: number; qb: number; ha: number; hb: number } | undefined {
   const m = /^([\d,]+) a ([\d,]+) m³\/h @ ([\d,]+) a ([\d,]+) m$/.exec(faixa.trim());
   if (!m) return undefined;
   const [qa, qb, ha, hb] = m.slice(1).map((x) => parseFloat(x!.replace(',', '.'))) as [number, number, number, number];
-  if (!(qb > qa) || !(ha > hb)) return undefined;
-  const k = (qb - qa) / (ha - hb); // m³/h por m
-  return ha + qa / k;
+  return qb > qa && ha > hb ? { qa, qb, ha, hb } : undefined;
 }
 
 /**
@@ -61,7 +74,7 @@ export function alturaFechamentoDaFaixa(faixa: string): number | undefined {
 /** 1 CV (cavalo-vapor métrico) em Watts. */
 export const CV_PARA_W = 735.49875;
 
-const CATALOGO_BASE: Omit<ModeloBomba, 'potenciaW' | 'alturaFechamento'>[] = [
+const CATALOGO_BASE: Omit<ModeloBomba, 'potenciaW' | 'alturaFechamento' | 'vazaoMaxima'>[] = [
   // ---- Superfície -------------------------------------------------------
   { id: 'sup-perif-0-25', nome: 'Periférica 0,25 CV', grupo: 'superficie', potenciaCV: '0,25', tipo: 'Periférica', vazaoNominal: 1.5 / 3600, alturaNominal: 15, npshRequerido: 1.8, fase: 'Monofásica', aplicacao: 'Pequenas residências / Cisternas', faixa: '1,0 a 2,4 m³/h @ 25 a 2 m' },
   { id: 'sup-centr-0-5', nome: 'Centrífuga 0,5 CV', grupo: 'superficie', potenciaCV: '0,5', tipo: 'Centrífuga', vazaoNominal: 4.0 / 3600, alturaNominal: 12, npshRequerido: 2.0, fase: 'Monofásica', aplicacao: 'Abastecimento predial leve', faixa: '2,5 a 5,5 m³/h @ 19 a 1 m' },
@@ -92,6 +105,7 @@ export const CATALOGO_BOMBAS: ModeloBomba[] = CATALOGO_BASE.map((m) => ({
   ...m,
   potenciaW: Math.round(parseFloat(m.potenciaCV.replace(',', '.')) * CV_PARA_W),
   alturaFechamento: alturaFechamentoDaFaixa(m.faixa) ?? m.alturaNominal,
+  vazaoMaxima: vazaoMaximaDaFaixa(m.faixa) ?? m.vazaoNominal,
 }));
 
 /** Grupos na ordem de exibição (para os `optgroup` do seletor). */

@@ -35,6 +35,8 @@ interface ContribBomba {
   sucHeadM: number;
   baseM3: number;
   kEffM3: number;
+  /** Teto da bomba (m³/s; Infinity = sem) — #99. */
+  maxM3: number;
   tubosSuc: string[];
   peId: string;
   run: ArestaRede;
@@ -308,6 +310,7 @@ export function resolverGravidadeComJuncoes(
               sucHeadM: cargaRes(suc),
               baseM3: vazaoParaM3(curva.base, u),
               kEffM3: vazaoParaM3(curva.k, u),
+              maxM3: pe.props.vazaoMaxima !== undefined ? vazaoParaM3(pe.props.vazaoMaxima, u) : Infinity,
               tubosSuc: idx.resolverFluxo(pe.id, 'up').tubos,
               peId: pe.id,
               run,
@@ -335,12 +338,12 @@ export function resolverGravidadeComJuncoes(
       else bombasPorNo.set(b.no, [b]);
     }
     const qBomba = (b: ContribBomba, hJ: number): number =>
-      b.run.bloqueiaAB ? 0 : Math.max(
+      b.run.bloqueiaAB ? 0 : Math.min(b.maxM3, Math.max(
         0,
         vazaoBombaOperacao(b.baseM3, b.kEffM3, hJ - b.sucHeadM, (x) =>
           atrito ? hfTubosM(idx, [...b.tubosSuc, ...b.run.tubos], x, u, g, modelo, muPas) : 0,
         ),
-      );
+      ));
 
     const consumosPorNo = new Map<string, ContribConsumo[]>();
     for (const c of contribConsumos) {

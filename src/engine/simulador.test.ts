@@ -2546,3 +2546,46 @@ describe('limite do passo e tomadas', () => {
     expect(nivelDe(r, 'D')).toBe(0);
   });
 });
+
+// ===========================================================================
+// Vazão máxima da bomba (#99)
+// ===========================================================================
+describe('vazão máxima da bomba', () => {
+  const linha = (over: Partial<PropsBomba>, cotaB = 0): ProjetoSimulacao =>
+    projeto(
+      [res('A', { nivel: 1 }), tubo('s'), bomba('P', { ligada: true, alturaNominal: 10, ...over }), tubo('d'), res('B', { cota: cotaB })],
+      [criarConexao('A', 's'), criarConexao('s', 'P'), criarConexao('P', 'd'), criarConexao('d', 'B')],
+    );
+
+  it('com pouca altura a vencer, a curva para no teto', () => {
+    // Recalque (superfície −5) 6 m abaixo da sucção (superfície 1): a reta daria 10 + 6 = 16; o teto é 12.
+    expect(tick(linha({ vazaoMaxima: 12 }, -5)).vazoes['P']).toBeCloseTo(12, 9);
+    expect(tick(linha({}, -5)).vazoes['P']).toBeCloseTo(16, 9);
+  });
+
+  it('abaixo do teto a curva segue igual', () => {
+    expect(tick(linha({ vazaoMaxima: 12 }, 2)).vazoes['P']).toBeCloseTo(10 - 1, 9); // lift 1 m (B na cota 2, A com superfície 1)
+  });
+
+  it('com duas saídas, o teto vale para a soma', () => {
+    const r = tick(
+      projeto(
+        [res('A', { nivel: 1 }), tubo('s'), bomba('P', { ligada: true, alturaNominal: 10, vazaoMaxima: 12 }), tubo('d1'), res('B', { cota: -5 }), tubo('d2'), res('C', { cota: -5 })],
+        [criarConexao('A', 's'), criarConexao('s', 'P'), criarConexao('P', 'd1'), criarConexao('d1', 'B'), criarConexao('P', 'd2'), criarConexao('d2', 'C')],
+      ),
+    );
+    expect(r.vazoes['P']).toBeCloseTo(12, 9);
+    expect(r.vazoes['d1']).toBeCloseTo(6, 9);
+  });
+
+  it('na rede de junções o teto também vale', () => {
+    const r = tick(
+      projeto(
+        [res('A', { nivel: 1 }), tubo('s'), bomba('P', { ligada: true, vazaoNominal: 0.01, alturaNominal: 10, vazaoMaxima: 0.012 }), tubo('d'), { id: 'J', tipo: 'juncao', x: 0, y: 0, props: {} }, tubo('j1'), res('B', { cota: -5 }), tubo('j2'), res('C', { cota: -5 })],
+        [criarConexao('A', 's'), criarConexao('s', 'P'), criarConexao('P', 'd'), criarConexao('d', 'J'), criarConexao('J', 'j1'), criarConexao('j1', 'B'), criarConexao('J', 'j2'), criarConexao('j2', 'C')],
+      ),
+    );
+    // A reta daria ~0,016 m³/s (6 m de desnível a favor); o teto é 0,012.
+    expect(r.vazoes['P']).toBeCloseTo(0.012, 9);
+  });
+});

@@ -169,6 +169,12 @@ export interface PropsBomba {
    */
   alturaFechamento?: number;
   /**
+   * Vazão máxima (unidade de vazão do projeto): o teto da bomba, somadas as saídas (#99). A curva linear seguiria subindo com a altura a vencer abaixo do fim
+   * da faixa do fabricante; a bomba real não passa do fim da faixa. Os modelos do catálogo a trazem da faixa (a vazão do extremo de menor altura). Ausente =
+   * sem teto.
+   */
+  vazaoMaxima?: number;
+  /**
    * Modelo do catálogo (`bombasCatalogo.ts`) — apenas um PRESET de UI (como a `bitola` do tubo): selecionar preenche `vazaoNominal`, `alturaNominal` e
    * `npshRequerido`. O motor lê essas props, não o modelo. Editar as specs na mão limpa o modelo (→ "Personalizado"). Ausente = personalizado.
    */
