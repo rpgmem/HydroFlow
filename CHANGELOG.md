@@ -2,7 +2,16 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
-## [1.77.1] — Licença
+## [1.78.0] — Cadeias e saídas
+
+### Corrigido
+
+- **Cadeias e saídas** (#108):
+  - **Cadeia de tubos que termina solta:** só o último tubo contava, e um DN20 de 1000 m antes de um DN100 escoava ~940× demais. Agora a cadeia soma as perdas de todos os tubos, como entre dois reservatórios.
+  - **Consumo:** não retira água abaixo do bocal do seu caminho.
+  - **Sifão:** a quebra de coluna, que só existia nas junções, passa a valer para um tubo alto de uma cadeia.
+
+ — Licença
 
 ### Adicionado
 

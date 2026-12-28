@@ -2722,3 +2722,65 @@ describe('limite do passo em grupo', () => {
     expect(nivel(r, 'A')).toBeCloseTo(1, 9);
   });
 });
+
+// ===========================================================================
+// Cadeias e saídas: ponta solta em série, tomada do consumo, sifão em tubos (#108)
+// ===========================================================================
+describe('cadeias e saídas', () => {
+  const comAtrito = (p: ProjetoSimulacao): ProjetoSimulacao => {
+    p.configuracaoSimulacao = { ...p.configuracaoSimulacao, atrito: true };
+    return p;
+  };
+  // Referência por bisseção: Q²/(2g·A_min²) + Σ Hazen-Williams = Δh (C = 140).
+  const serieHW = (dh: number, trechos: { L: number; Dmm: number }[]): number => {
+    const aMin = Math.min(...trechos.map((t) => areaTuboM2(t.Dmm)));
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 200; i++) {
+      const q = (lo + hi) / 2;
+      const f = (q * q) / (2 * 9.81 * aMin * aMin) + trechos.reduce((s2, t) => s2 + (10.67 * t.L * Math.pow(q, 1.85)) / (Math.pow(140, 1.85) * Math.pow(t.Dmm / 1000, 4.87)), 0);
+      if (f > dh) hi = q;
+      else lo = q;
+    }
+    return lo;
+  };
+
+  it('a cadeia que termina solta soma as perdas de todos os tubos', () => {
+    const r = tick(
+      comAtrito(
+        projeto(
+          [res('A', { cota: 10, nivel: 2 }), tubo('t1', { diametro: 20, comprimento: 1000 }), tubo('t2', { diametro: 100, comprimento: 1 })],
+          [criarConexao('A', 't1'), criarConexao('t1', 't2')],
+        ),
+      ),
+    );
+    const esperado = serieHW(12, [{ L: 1000, Dmm: 20 }, { L: 1, Dmm: 100 }]);
+    expect(r.vazoes['t2']).toBeCloseTo(esperado, 9);
+    expect(r.vazoes['t1']).toBeCloseTo(esperado, 9);
+  });
+
+  it('o consumo não retira água abaixo do bocal do seu caminho', () => {
+    const r = tick(
+      projeto(
+        [res('A', { nivel: 0.5 }), tubo('t', { alturaEntrada: 1 }), consumo('C', { gerador: { perfil: 'fixo', vazao: 0.001 }, aberto: true })],
+        [criarConexao('A', 't'), criarConexao('t', 'C')],
+      ),
+    );
+    expect(r.vazoes['C']).toBe(0);
+  });
+
+  it('um tubo alto demais rompe a coluna, como a junção na mesma cota', () => {
+    // A (superfície 2) → B (cota −3) por um tubo na cota 20: pressão 2 − 5 − 20 = −23 m, abaixo do limite do sifão (~−10 m).
+    const r = tick(projeto([res('A', { nivel: 2 }), { ...tubo('t'), cota: 20 }, res('B', { cota: -3 })], [criarConexao('A', 't'), criarConexao('t', 'B')]));
+    expect(r.vazoes['t']).toBe(0);
+    expect(r.colunaRompida).toContain('t');
+  });
+
+  it('um sifão dentro do limite escoa e só sinaliza a subpressão', () => {
+    // Tubo na cota 4: pressão 2 − 5 − 4 = −7 m (acima de −10): escoa, com subpressão.
+    const r = tick(projeto([res('A', { nivel: 2 }), { ...tubo('t'), cota: 4 }, res('B', { cota: -3 })], [criarConexao('A', 't'), criarConexao('t', 'B')]));
+    expect(r.vazoes['t']).toBeGreaterThan(0);
+    expect(r.subpressao).toContain('t');
+    expect(r.colunaRompida).not.toContain('t');
+  });
+});

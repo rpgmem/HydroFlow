@@ -85,7 +85,9 @@ export function calcularTubo(
   // Tubo com conexão a jusante que NÃO alcança um reservatório (leva a uma bomba ou consumo) não é descarga livre ao ambiente — o elemento ativo governa esse
   // fluxo. Só um tubo PENDURADO (sem conexão a jusante) descarrega ao ambiente.
   // Sem isso, o cano de sucção de uma bomba drenava a origem à toa quando ociosa.
-  if (!down && (idx.saida.get(tubo.id)?.length ?? 0) > 0) return 0;
+  // Numa cadeia que termina solta (#108), a descarga é a ponta da cadeia: o tubo dela sem conexão a jusante.
+  const pontaSolta = down ? undefined : pecasCadeia.find((t) => (idx.saida.get(t.id)?.length ?? 0) === 0);
+  if (!down && !pontaSolta) return 0;
 
   // Altura em que o tubo toca cada reservatório (relativa à base). Uma tomada em altura só escoa a água ACIMA dela.
   const alturaEnt = tomadaEm(up.id, tubo.props.alturaEntrada ?? 0);
@@ -105,7 +107,7 @@ export function calcularTubo(
   // superfície e o bocal do destino: um bocal alto exige mais carga para ser vencido (não dá para empurrar água acima da própria superfície da origem).
   if (nivelUp > alturaEnt + 1e-9) {
     // Sem destino, a ponta solta descarrega à atmosfera na sua própria cota: é a cota da saída que a carga precisa vencer (#90).
-    const recebe = down ? Math.max(supDown, tapDown) : (tubo.cota ?? 0) * kL;
+    const recebe = down ? Math.max(supDown, tapDown) : (pontaSolta!.cota ?? 0) * kL;
     const deltaH = supUp - recebe;
     if (deltaH > 1e-12) {
       const q = vazaoDe(deltaH);
@@ -407,6 +409,26 @@ export function tomadaNoReservatorio(idx: GrafoIndex, tubos: readonly string[], 
   return 0;
 }
 
+/**
+ * Os tubos de uma cadeia em série na ordem do escoamento, a partir do que toca o reservatório `origemId` (#108). Tubos que não se alcançam por essa
+ * caminhada vão ao fim, na ordem recebida.
+ */
+export function ordenarCadeiaDesde(idx: GrafoIndex, cadeia: readonly string[], origemId: string): string[] {
+  const resto = new Set(cadeia);
+  const ordem: string[] = [];
+  let prev = origemId;
+  let cur = cadeia.find((id) => (idx.entrada.get(id) ?? []).some((c) => c.origem === origemId) || (idx.saida.get(id) ?? []).some((c) => c.destino === origemId));
+  while (cur && resto.has(cur)) {
+    ordem.push(cur);
+    resto.delete(cur);
+    const viz: string[] = [...(idx.entrada.get(cur) ?? []).map((c) => c.origem), ...(idx.saida.get(cur) ?? []).map((c) => c.destino)];
+    const prox = viz.find((v) => v !== prev && resto.has(v));
+    prev = cur;
+    cur = prox;
+  }
+  return [...ordem, ...resto];
+}
+
 /** Diâmetro padrão do orifício de descarga da válvula de alívio (mm). */
 const DIAMETRO_ALIVIO_PADRAO_MM = 25;
 
@@ -536,6 +558,12 @@ export function calcularConsumo(
   }
   const up = cp.res;
   const kL = metrosPorComprimento(u);
+  // O consumo só retira a água acima do bocal por onde o caminho sai do reservatório (#108), como um tubo.
+  const tomada = tomadaNoReservatorio(idx, cp.tubos, up.id);
+  if ((up.props.nivel ?? 0) <= tomada + 1e-9) {
+    reivindicar(0);
+    return 0;
+  }
 
   let q = vazaoParaM3(valorNoTempo(consumo.props.gerador, tempo), u);
   // Carga do reservatório até a saída, que está à pressão atmosférica na COTA do consumo (#90): um consumo acima da superfície não recebe nada.
@@ -545,7 +573,8 @@ export function calcularConsumo(
   else if (cp.tubos.length > 0) q = Math.min(q, capacidadeSerieM3(idx, cp.tubos, headM, g, u, atrito, modelo, muPas));
   reivindicar(q); // canos entre o reservatório e o consumo (0 se demanda 0)
   if (q > 0) {
-    fluxos.push({ origem: up.id, destino: null, vazao: q });
+    // No passo, a origem não desce abaixo do bocal nem da cota da saída (#108).
+    fluxos.push({ origem: up.id, destino: null, vazao: q, limite: { dhM: headM, nivela: false, tomada } });
   }
   return q;
 }

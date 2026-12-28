@@ -42,6 +42,7 @@ import {
   vazaoDeM3,
   velocidadeTuboMs,
   areaSecaoM2,
+  areaTuboM2,
   volumeM3DeNivel,
   volumeMaximoM3,
   VELOCIDADE_MAX_RECOMENDADA_MS,
@@ -70,6 +71,7 @@ import {
   calcularPassagemBomba,
   calcularTubo,
   coletarCadeiaTubos,
+  ordenarCadeiaDesde,
   hfTubosM,
 } from './vazaoPecas';
 import { valorNoTempo } from '../domain/geradorVazao';
@@ -328,6 +330,30 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
   // Tubos por gravidade / ladrão: só os que ainda não foram atribuídos por um elemento ativo (um cano alimentado por fonte/bomba tem sua vazão dada pelo
   // driver).
   //
+  // Sifão numa cadeia de tubos (#108), com a regra das junções (#59): a pressão em cada tubo é a linha de energia (superfície da origem menos as perdas
+  // até ele) menos a carga de velocidade e a cota do tubo. Abaixo de zero há subpressão; abaixo de −(Patm − Pvapor)/ρg a coluna se rompe e a cadeia para.
+  // Antes a cota de um tubo alto era ignorada, e só uma junção na mesma altura rompia a coluna.
+  const sifaoRompido = (cadeia: string[], q: number, origem: PecaDe<'reservatorio'> | null): boolean => {
+    if (!origem) return false;
+    const kLs = metrosPorComprimento(u);
+    const qa = Math.abs(q);
+    const ordem = ordenarCadeiaDesde(idx, cadeia, origem.id);
+    let energia = cargaM(origem, kLs);
+    let rompeu = false;
+    for (const id of ordem) {
+      const t = idx.porId.get(id) as PecaDe<'tubo'>;
+      if (atrito) energia -= hfTubosM(idx, [id], qa, u, g, modeloAtrito, muPas);
+      const v = qa / areaTuboM2(t.props.diametro);
+      const pressaoM = energia - (v * v) / (2 * g) - (t.cota ?? 0) * kLs;
+      if (pressaoM < -hAtmVaporM) {
+        rompeu = true;
+        colunaRompida.push(id);
+        subpressao.push(id);
+      } else if (pressaoM < -1e-9) subpressao.push(id);
+    }
+    return rompeu;
+  };
+
   // Uma CADEIA de tubos em série limitada por reservatórios nas duas pontas carrega UM único fluxo: a perda de cada cano soma, e a velocidade de saída é a da menor seção (#89). Sem
   // isso, cada tubo resolveria os mesmos reservatórios e empurraria o próprio fluxo — tubos em série viravam paralelos e a origem drenava N×. Ladrão,
   // registro fechado e descarga ao ambiente/sucção seguem a lógica por tubo.
@@ -336,6 +362,25 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
     const fechado = p.props.registro !== undefined && !p.props.registro.aberto;
     const up = fechado || p.props.ladrao ? null : idx.resolverReservatorio(p.id, 'up', true);
     const down = fechado || p.props.ladrao ? null : idx.resolverReservatorio(p.id, 'down', true);
+    // Cadeia que sai de um reservatório e termina SOLTA (descarga ao ar, #108): também resolve UMA vez, com as perdas de todos os tubos. Antes cada tubo
+    // resolvia sozinho, e só o da ponta escoava, com a própria seção e o próprio atrito.
+    if (up && !down && !fechado && !p.props.ladrao) {
+      const cadeia = coletarCadeiaTubos(idx, p.id);
+      const pecas = cadeia.map((id) => idx.porId.get(id) as PecaDe<'tubo'>);
+      const solta = pecas.some((t) => (idx.saida.get(t.id)?.length ?? 0) === 0);
+      if (cadeia.length > 1 && solta && !pecas.some((t) => t.props.ladrao)) {
+        cadeia.forEach((id) => cadeiaResolvida.add(id));
+        const boiaFechada = pecas.some((t) => t.props.boia !== undefined && !(t.props.boia.aberta ?? true));
+        const antes = fluxos.length;
+        let q = boiaFechada ? 0 : calcularTubo(idx, p, g, u, fluxos, ladroesAtivos, atrito, modeloAtrito, muPas, cadeia);
+        if (q !== 0 && sifaoRompido(cadeia, q, q > 0 ? up : null)) {
+          fluxos.length = antes;
+          q = 0;
+        }
+        for (const id of cadeia) vazoesM3[id] = q;
+        continue;
+      }
+    }
     if (!up || !down) {
       // Registro fechado, ladrão, descarga ao ambiente ou sucção de bomba (sem reservatório nas duas pontas) → lógica por tubo, como antes.
       const q = calcularTubo(idx, p, g, u, fluxos, ladroesAtivos, atrito, modeloAtrito, muPas);
@@ -353,9 +398,14 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
       return b !== undefined && !(b.aberta ?? true);
     });
     // A cadeia inteira entra no cálculo (#89): perdas somadas tubo a tubo, tomadas dos tubos das pontas, retenção em qualquer tubo.
-    const q = boiaFechada
+    const antes = fluxos.length;
+    let q = boiaFechada
       ? 0
       : calcularTubo(idx, idx.porId.get(gargalo) as PecaDe<'tubo'>, g, u, fluxos, ladroesAtivos, atrito, modeloAtrito, muPas, cadeia);
+    if (q !== 0 && sifaoRompido(cadeia, q, q > 0 ? up : down)) {
+      fluxos.length = antes; // a coluna rompida não conduz
+      q = 0;
+    }
     for (const id of cadeia) vazoesM3[id] = q; // toda a cadeia carrega a mesma vazão
     if (q < -1e-9) cadeia.forEach((id) => refluxos.push(id)); // fluxo contrário à seta
   }
