@@ -103,7 +103,8 @@ export function calcularTubo(
   // Fluxo natural origem→destino. A origem precisa ter água ACIMA do seu bocal (senão o bocal "chupa ar" e nada sai). A água descarrega no MAIOR entre a
   // superfície e o bocal do destino: um bocal alto exige mais carga para ser vencido (não dá para empurrar água acima da própria superfície da origem).
   if (nivelUp > alturaEnt + 1e-9) {
-    const recebe = down ? Math.max(supDown, tapDown) : 0; // ambiente = solo (0)
+    // Sem destino, a ponta solta descarrega à atmosfera na sua própria cota: é a cota da saída que a carga precisa vencer (#90).
+    const recebe = down ? Math.max(supDown, tapDown) : (tubo.cota ?? 0) * kL;
     const deltaH = supUp - recebe;
     if (deltaH > 1e-12) {
       const q = vazaoDe(deltaH);
@@ -444,11 +445,11 @@ export function calcularConsumo(
   const kL = metrosPorComprimento(u);
 
   let q = vazaoParaM3(valorNoTempo(consumo.props.gerador, tempo), u);
+  // Carga do reservatório até a saída, que está à pressão atmosférica na COTA do consumo (#90): um consumo acima da superfície não recebe nada.
+  const headM = cargaM(up, kL) - (consumo.cota ?? 0) * kL;
+  if (headM <= 0) q = 0;
   // Realismo: a saída é limitada pela CAPACIDADE dos canos do caminho, em série (#89): a carga é uma só, e as perdas de cada cano se somam.
-  if (cp.tubos.length > 0) {
-    const headM = cargaM(up, kL); // carga do reservatório até a saída (cota 0)
-    q = Math.min(q, capacidadeSerieM3(idx, cp.tubos, Math.max(0, headM), g, u, atrito, modelo, muPas));
-  }
+  else if (cp.tubos.length > 0) q = Math.min(q, capacidadeSerieM3(idx, cp.tubos, headM, g, u, atrito, modelo, muPas));
   reivindicar(q); // canos entre o reservatório e o consumo (0 se demanda 0)
   if (q > 0) {
     fluxos.push({ origem: up.id, destino: null, vazao: q });

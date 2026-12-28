@@ -409,7 +409,8 @@ export interface Peca {
   rotacao?: number; // tubo/bomba
   /**
    * Elevação física da peça (m) no mesmo datum para todo o projeto — permite empilhamento. No reservatório é a cota da BASE (dirige a carga hidráulica:
-   * carga = cota + nível). Nas demais peças serve só para converter carga↔pressão local, NPSH e cavitação — NÃO altera a vazão. Na junção, carga abaixo da
+   * carga = cota + nível). Num conduto CHEIO (tubo entre nós, junção, bomba) serve só para converter carga↔pressão local, NPSH e cavitação — NÃO altera a
+   * vazão. Numa saída ABERTA à atmosfera (consumo, válvula de alívio, ponta solta de tubo) a cota é a condição de contorno: a carga precisa vencê-la (#90). Na junção, carga abaixo da
    * cota é subpressão (ponto alto / sifão, #59); além da coluna que a atmosfera sustenta (~10 m) a coluna rompe e a junção deixa de conduzir. Ausente = 0.
    */
   cota?: number;
