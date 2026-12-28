@@ -2470,3 +2470,79 @@ describe('escoamento através da bomba parada', () => {
     expect(r.vazoes['P']).toBeCloseTo(areaTuboM2(50) * Math.sqrt(2 * 9.81 * 10), 9);
   });
 });
+
+// ===========================================================================
+// Passo de tempo e tomadas (#92)
+// ===========================================================================
+describe('limite do passo e tomadas', () => {
+  const nivelDe = (r: ReturnType<typeof tick>, id: string): number =>
+    (r.projeto.pecas.find((x) => x.id === id)!.props as PropsReservatorio).nivel ?? 0;
+  const comDt = (p: ProjetoSimulacao, dt: number): ProjetoSimulacao => {
+    p.configuracaoSimulacao = { ...p.configuracaoSimulacao, dt };
+    return p;
+  };
+  // Tanques de 0,1 × 0,1 m: num tick de 1 s, o cano de 100 mm moveria metros de coluna.
+  const tanque = (id: string, nivel: number, over: Partial<PropsReservatorio> & { cota?: number } = {}): Peca =>
+    res(id, { largura: 0.1, comprimento: 0.1, nivel, ...over });
+
+  it('dois tanques ligados param no nível comum, sem cruzar nem refluxo piscando', () => {
+    let p = comDt(projeto([tanque('A', 2), tubo('t'), tanque('B', 0)], [criarConexao('A', 't'), criarConexao('t', 'B')]), 1);
+    const refluxos: string[] = [];
+    for (let i = 0; i < 20; i++) {
+      const r = tick(p);
+      refluxos.push(...r.refluxos);
+      expect(nivelDe(r, 'A')).toBeGreaterThanOrEqual(nivelDe(r, 'B') - 1e-9);
+      p = r.projeto;
+    }
+    expect(refluxos).toEqual([]);
+    const a = (p.pecas.find((x) => x.id === 'A')!.props as PropsReservatorio).nivel!;
+    const b = (p.pecas.find((x) => x.id === 'B')!.props as PropsReservatorio).nivel!;
+    expect(a).toBeCloseTo(1, 9);
+    expect(b).toBeCloseTo(1, 9);
+  });
+
+  it('a saída por um bocal alto não drena a origem abaixo do bocal', () => {
+    const r = tick(comDt(projeto([tanque('A', 1), tubo('t', { alturaEntrada: 0.9 })], [criarConexao('A', 't')]), 1));
+    expect(nivelDe(r, 'A')).toBeCloseTo(0.9, 9);
+  });
+
+  it('a descarga ao ar para quando a origem desce até a saída', () => {
+    // Tubo solto na cota 0,5; o tanque (superfície 1) só desce até 0,5.
+    const r = tick(comDt(projeto([tanque('A', 1), { ...tubo('t'), cota: 0.5 }], [criarConexao('A', 't')]), 1));
+    expect(nivelDe(r, 'A')).toBeCloseTo(0.5, 9);
+  });
+
+  it('a bomba fica a seco com o nível abaixo do bocal de sucção', () => {
+    const r = tick(
+      projeto(
+        [res('A', { nivel: 0.3 }), tubo('s', { alturaEntrada: 0.5 }), bomba('P', { ligada: true }), tubo('d'), res('B', {})],
+        [criarConexao('A', 's'), criarConexao('s', 'P'), criarConexao('P', 'd'), criarConexao('d', 'B')],
+      ),
+    );
+    expect(r.vazoes['P']).toBe(0);
+    expect(r.bombasASeco).toContain('P');
+  });
+
+  it('o bocal de recalque acima da água entra na altura que a bomba vence', () => {
+    // Curva: Qn = 10 @ Hn = 10 (sem fechamento: k = 1). Destino vazio, bocal de recalque a 4 m → lift 4 → Q = 10 − 4 = 6 (antes: lift 0 → 10).
+    const r = tick(
+      projeto(
+        [res('A', { nivel: 1 }), tubo('s'), bomba('P', { ligada: true, alturaNominal: 10 }), tubo('d', { alturaSaida: 4 }), res('B', {})],
+        [criarConexao('A', 's'), criarConexao('s', 'P'), criarConexao('P', 'd'), criarConexao('d', 'B')],
+      ),
+    );
+    expect(r.vazoes['P']).toBeCloseTo(10 - (4 - 1), 9); // lift = bocal 4 − superfície da sucção 1
+  });
+
+  it('na rede, a junção não empurra água acima do bocal do destino', () => {
+    // R (superfície 2) → J → D com o bocal a 3 m: sem carga para vencer o bocal.
+    const r = tick(
+      projeto(
+        [res('R', { nivel: 2 }), tubo('t1'), { id: 'J', tipo: 'juncao', x: 0, y: 0, props: {} }, tubo('t2', { alturaSaida: 3 }), res('D', {}), tubo('t3'), res('E', { nivel: 2 })],
+        [criarConexao('R', 't1'), criarConexao('t1', 'J'), criarConexao('J', 't2'), criarConexao('t2', 'D'), criarConexao('J', 't3'), criarConexao('t3', 'E')],
+      ),
+    );
+    expect(r.vazoes['t2'] ?? 0).toBe(0);
+    expect(nivelDe(r, 'D')).toBe(0);
+  });
+});

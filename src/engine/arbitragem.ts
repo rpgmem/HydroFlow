@@ -6,8 +6,8 @@
  *  - Entre sensores que pedem LIGAR, basta um (OR lógico).
  *  - Sem prioridade manual configurável (decisão v1 — YAGNI).
  *
- * Proteção contra bomba a seco: se o reservatório de origem está vazio, a bomba desliga independentemente do estado dos sensores (tratada no simulador, que
- * conhece o nível de origem).
+ * Bomba a seco: com a origem sem água acima do bocal de sucção a bomba ligada não move nada e é sinalizada (`bombasASeco`, no cálculo de vazão), mas a
+ * arbitragem não a desliga — quem a protege é um sensor reverso na origem.
  */
 
 import type { NivelControle, PropsSensor } from '../domain/types';

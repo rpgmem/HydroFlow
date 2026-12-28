@@ -12,7 +12,7 @@
  *   Bomba:   Q = vazaoNominal           (sem curva)
  *            Q = vazaoNominal − k·Δh_lift (com curva), Δh_lift = carga a vencer
  *            Sentido forçado pela conexão, independe do Δh natural.
- *   Fonte:   Q = vazaoFixa (constante, externa ao grafo)
+ *   Fonte:   Q = o gerador da fonte no instante (fixo, senoidal, …; externa ao grafo)
  *
  * ORDEM DE AVALIAÇÃO NO tick():
  *   1. Sensores e boias avaliam com base no ESTADO DO TICK ANTERIOR.
@@ -41,6 +41,7 @@ import {
   nivelDeVolumeM3,
   vazaoDeM3,
   velocidadeTuboMs,
+  areaSecaoM2,
   volumeM3DeNivel,
   volumeMaximoM3,
   VELOCIDADE_MAX_RECOMENDADA_MS,
@@ -80,7 +81,7 @@ export interface ResultadoTick {
   vazoes: Record<string, number>;
   /** Reservatórios que transbordaram neste tick. */
   overflow: string[];
-  /** Bombas desligadas por proteção contra funcionamento a seco. */
+  /** Bombas ligadas que não movem água por estarem a seco (origem vazia ou abaixo do bocal de sucção). Não são desligadas: o alerta é da UI. */
   bombasASeco: string[];
   /** Tubos cuja boia está fechada neste tick (destino cheio). */
   boiasFechadas: string[];
@@ -274,7 +275,7 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
   const fluxos: FluxoResolvido[] = [];
   const vazoesM3: Record<string, number> = {};
   const consumoInsuficiente: string[] = [];
-  const bombasASeco: string[] = []; // bombas ligadas com a origem vazia (rodando a seco)
+  const bombasASeco: string[] = []; // bombas ligadas sem água acima do bocal de sucção (rodando a seco)
   const refluxos: string[] = []; // tubos com fluxo contrário à seta (inesperado)
 
   const ladroesAtivos: string[] = [];
@@ -393,7 +394,7 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
     if (npshReq === undefined) continue; // sem requisito → sem checagem
     const upPath = idx.resolverFluxo(p.id, 'up');
     if (!upPath.res || !upPath.aberto) continue; // sem sucção alcançável
-    if (reservatorioVazio(upPath.res)) continue; // origem vazia = roda a seco (outro alerta)
+    if (reservatorioVazio(upPath.res) || bombasASeco.includes(p.id)) continue; // a seco (vazia ou abaixo do bocal de sucção) é outro alerta
     const kL = metrosPorComprimento(u);
     const hUp = cargaM(upPath.res, kL); // (cota + nível) da fonte, em m
     const cotaBombaM = (p.cota ?? 0) * kL;
@@ -456,6 +457,23 @@ function aplicarFluxos(
     }
   }
 
+  // Limite de cada fluxo por gravidade dentro do tick (#92). A vazão é a do início do tick; com o passo explícito, dois reservatórios ligados passavam do
+  // equilíbrio, os níveis se cruzavam e o sentido alternava a cada tick. O volume que um fluxo move fica limitado ao que esgota a sua carga motriz (as
+  // superfícies se encontram, ou a origem desce até a saída) e à água acima do bocal da origem.
+  const areaDe = (id: string | null): number => {
+    const p = id ? proj.pecas.find((x) => x.id === id) : undefined;
+    return p && isReservatorio(p) ? areaSecaoM2(p.props, u) : 0;
+  };
+  const kL = metrosPorComprimento(u);
+  const tetoGravidade = (f: FluxoResolvido): number => {
+    if (!f.limite || !f.origem) return Infinity;
+    const a1 = areaDe(f.origem);
+    const a2 = areaDe(f.destino);
+    const eq = f.limite.nivela && a2 > 0 ? (f.limite.dhM * a1 * a2) / (a1 + a2) : f.limite.dhM * a1;
+    const acimaBocal = Math.max(0, (volume.get(f.origem) ?? 0) - a1 * f.limite.tomada * kL);
+    return Math.min(eq, acimaBocal);
+  };
+
   // Limita saídas para não drenar abaixo de zero: escala proporcionalmente quando a soma das saídas de um reservatório excede seu volume disponível.
   const saidaPorRes = new Map<string, number>();
   for (const f of fluxos) {
@@ -470,7 +488,7 @@ function aplicarFluxos(
   // Aplica cada fluxo (com escala na origem).
   for (const f of fluxos) {
     const fator = f.origem ? (escala.get(f.origem) ?? 1) : 1;
-    const vol = f.vazao * dt * fator;
+    const vol = Math.min(f.vazao * dt * fator, tetoGravidade(f));
     if (f.origem) volume.set(f.origem, (volume.get(f.origem) ?? 0) - vol);
     if (f.destino && volume.has(f.destino)) {
       volume.set(f.destino, (volume.get(f.destino) ?? 0) + vol);

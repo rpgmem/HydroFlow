@@ -2,7 +2,15 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
-## [1.71.0] — Bomba parada
+## [1.72.0] — Passo de tempo e tomadas
+
+### Corrigido
+
+- **Oscilação do passo de tempo** (#92): dois tanques ligados passavam do equilíbrio a cada passo, os níveis se cruzavam e o refluxo piscava (±75 mm com dt = 1 s). O volume de um fluxo por gravidade num passo agora para onde a carga se esgota, e só sai a água acima do bocal da origem.
+- **Tomadas** (#92): a bomba fica a seco com o nível abaixo do bocal de sucção (sem alerta de NPSH), o bocal de recalque acima da água entra na altura que ela vence, e na rede de junções a água só entra num tanque por um bocal alto se a carga o vencer.
+- **Comentários** (#92): os de `hidraulica.ts`, `simulador.ts`, `arbitragem.ts`, `vazaoPecas.ts`, `types.ts` e `redeJuncoes.ts` passam a descrever o que o código faz.
+
+ — Bomba parada
 
 ### Corrigido
 

@@ -66,8 +66,8 @@ export interface ConfiguracaoSimulacao {
 }
 
 /**
- * Controle de nível compartilhado por sensores eletrônicos, boias de fonte e boias mecânicas de tubo. `histerese` e `delay` só têm efeito no sensor
- * eletrônico (a boia mecânica é instantânea, sem histerese/delay).
+ * Controle de nível compartilhado por sensores eletrônicos, boias de fonte e boias mecânicas de tubo. A boia mecânica fecha no máximo, abre no mínimo e
+ * mantém o estado entre os dois (a faixa já é a sua histerese); as opções `histerese`, `delay` e `reversa` só têm efeito no sensor eletrônico.
  */
 export interface NivelControle {
   nivelMinimo?: number;
