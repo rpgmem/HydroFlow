@@ -1961,3 +1961,99 @@ describe('rodarTicks', () => {
     expect(b.nivel!).toBeCloseTo((10 * 0.5) / 100, 9);
   });
 });
+
+// ===========================================================================
+// Elevação de junção: subpressão e rompimento da coluna (#59)
+// ===========================================================================
+describe('junção acima da linha piezométrica', () => {
+  const juncao = (id: string, cota: number): Peca => ({ id, tipo: 'juncao', x: 0, y: 0, cota, props: {} });
+  const nivelDe = (r: ReturnType<typeof tick>, id: string): number =>
+    (r.projeto.pecas.find((x) => x.id === id)!.props as PropsReservatorio).nivel ?? 0;
+  // Sifão: R_sup (carga 15 m) desce por J até R_baixo (carga 1 m), tubos iguais — a carga de J fica no meio, ~8 m.
+  const sifao = (cotaJ: number): ProjetoSimulacao =>
+    projeto(
+      [res('R_sup', { cota: 10, nivel: 5 }), res('R_baixo', { cota: 0, nivel: 1 }), juncao('J', cotaJ), tubo('t_sup'), tubo('t_baixo')],
+      [criarConexao('R_sup', 't_sup'), criarConexao('t_sup', 'J'), criarConexao('J', 't_baixo'), criarConexao('t_baixo', 'R_baixo')],
+    );
+
+  it('abaixo da linha piezométrica não avisa nada', () => {
+    const r = tick(sifao(2));
+    expect(r.subpressao).toHaveLength(0);
+    expect(r.colunaRompida).toHaveLength(0);
+    expect(r.vazoes['t_baixo']).toBeGreaterThan(0);
+  });
+
+  it('a cota não muda a vazão enquanto a coluna se sustenta (sifão escorvado)', () => {
+    const baixo = tick(sifao(2));
+    const alto = tick(sifao(12)); // ~4 m acima da carga de J: subpressão, mas dentro do limite
+    expect(alto.subpressao).toEqual(['J']);
+    expect(alto.colunaRompida).toHaveLength(0);
+    expect(alto.vazoes['t_baixo']).toBeCloseTo(baixo.vazoes['t_baixo']!, 9);
+  });
+
+  it('além da coluna que a atmosfera sustenta (~10 m) a coluna rompe e o sifão para', () => {
+    const r = tick(sifao(25)); // ~17 m acima da carga de J
+    expect(r.subpressao).toEqual(['J']);
+    expect(r.colunaRompida).toEqual(['J']);
+    expect(Math.abs(r.vazoes['t_sup'] ?? 0)).toBe(0);
+    expect(Math.abs(r.vazoes['t_baixo'] ?? 0)).toBe(0);
+    expect(nivelDe(r, 'R_sup')).toBe(5);
+    expect(nivelDe(r, 'R_baixo')).toBe(1);
+  });
+
+  it('o limite segue a temperatura: água mais quente sustenta uma coluna menor', () => {
+    // A 20 °C a coluna sustentada passa de 10 m; a 90 °C a pressão de vapor (~70 kPa) a reduz para ~3 m.
+    const frio = sifao(14); // ~6 m acima da carga de J
+    const quente = sifao(14);
+    quente.configuracaoSimulacao = { ...quente.configuracaoSimulacao, temperaturaC: 90 };
+    expect(tick(frio).colunaRompida).toHaveLength(0);
+    expect(tick(quente).colunaRompida).toEqual(['J']);
+  });
+
+  it('a rede se reequilibra sem a junção rompida (a vizinha não conta com a vazão dela)', () => {
+    // R_sup → J1 (ponto alto, rompe) → J2 ← R_meio; J2 → R_baixo. Rompida a J1, a J2 só troca água entre R_meio e R_baixo, e o volume se conserva.
+    const r = tick(
+      projeto(
+        [
+          res('R_sup', { cota: 10, nivel: 5 }),
+          res('R_meio', { cota: 5, nivel: 1 }),
+          res('R_baixo', { cota: 0, nivel: 1 }),
+          juncao('J1', 25),
+          juncao('J2', 0),
+          tubo('t1'),
+          tubo('t2'),
+          tubo('t3'),
+          tubo('t4'),
+        ],
+        [
+          criarConexao('R_sup', 't1'),
+          criarConexao('t1', 'J1'),
+          criarConexao('J1', 't2'),
+          criarConexao('t2', 'J2'),
+          criarConexao('J2', 't3'),
+          criarConexao('t3', 'R_baixo'),
+          criarConexao('R_meio', 't4'),
+          criarConexao('t4', 'J2'),
+        ],
+      ),
+    );
+    expect(r.colunaRompida).toEqual(['J1']);
+    expect(nivelDe(r, 'R_sup')).toBe(5);
+    const saiuMeio = (1 - nivelDe(r, 'R_meio')) * 100;
+    const entrouBaixo = (nivelDe(r, 'R_baixo') - 1) * 100;
+    expect(saiuMeio).toBeGreaterThan(0);
+    expect(entrouBaixo).toBeCloseTo(saiuMeio, 9);
+    expect(r.vazoes['t3']).toBeCloseTo(r.vazoes['t4']!, 9);
+  });
+
+  it('junção com terminal não rompe: a carga ali é a da demanda fixa, não a da elevação', () => {
+    // Um consumo muito acima do que a gravidade entrega afunda a carga resolvida de J bem abaixo de −10 m; isso é déficit, não ponto alto.
+    const p = sifao(0);
+    p.pecas.push({ id: 'C', tipo: 'consumo', x: 0, y: 0, props: { gerador: { perfil: 'fixo', vazao: 100 }, aberto: true } });
+    p.conexoes.push(criarConexao('J', 'C'));
+    const r = tick(p);
+    expect(r.colunaRompida).toHaveLength(0);
+    expect(r.subpressao).toHaveLength(0);
+    expect(nivelDe(r, 'R_sup')).toBeLessThan(5);
+  });
+});

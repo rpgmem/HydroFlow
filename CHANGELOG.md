@@ -2,6 +2,14 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
+## [1.66.0] — Junção acima da linha piezométrica (subpressão e sifão)
+
+### Adicionado
+
+- **Subpressão em junção** (#59): uma junção cuja carga resolvida fica abaixo da própria `cota` (ponto alto / sifão) é destacada em **âmbar-escuro** e registrada no log (risco de bolsa de ar). A vazão não muda enquanto a coluna se sustenta — a carga já é piezométrica, somar a cota contaria a elevação duas vezes.
+- **Rompimento da coluna**: se a subpressão passa da coluna que a atmosfera sustenta acima da pressão de vapor (`(P_atm − P_vapor)/(ρ·g)`, ~10 m a 20 °C, menor em água quente), a junção fica **cinza**, deixa de conduzir e a rede é resolvida sem ela. Vale para junções sem consumo/fonte/bomba ligados.
+- Legenda, Ajuda (⚙ → Física) e README descrevem o alerta, em pt e en.
+
 ## [1.65.0] — Inspetor enxuto na execução + menu de Opções recolhível
 
 ### Alterado

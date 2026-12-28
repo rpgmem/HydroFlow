@@ -107,6 +107,8 @@ export function Canvas({ estado, dispatch, largura, altura, temaClaro, imprimind
   const tuboVelozSet = new Set(estado.tubosVelozes);
   const golpeArieteSet = new Set(estado.golpeAriete);
   const cavitacaoSet = new Set(estado.cavitacao);
+  const subpressaoSet = new Set(estado.subpressao);
+  const colunaRompidaSet = new Set(estado.colunaRompida);
   const alivioAtivoSet = new Set(estado.aliviosAtivos);
   const consumoDeficitSet = new Set(estado.consumoInsuficiente);
 
@@ -469,6 +471,8 @@ export function Canvas({ estado, dispatch, largura, altura, temaClaro, imprimind
               tuboVeloz={tuboVelozSet.has(peca.id)}
               golpeAriete={golpeArieteSet.has(peca.id)}
               cavitando={cavitacaoSet.has(peca.id)}
+              subpressao={subpressaoSet.has(peca.id)}
+              colunaRompida={colunaRompidaSet.has(peca.id)}
               aliviando={alivioAtivoSet.has(peca.id)}
               consumoInsuficiente={consumoDeficitSet.has(peca.id)}
               temaClaro={temaClaro}

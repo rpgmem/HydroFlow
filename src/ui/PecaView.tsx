@@ -39,6 +39,10 @@ interface Props {
   golpeAriete: boolean;
   /** Bomba com risco de cavitação (NPSH disponível abaixo do requerido) neste tick. */
   cavitando: boolean;
+  /** Junção acima da linha piezométrica (carga < cota) neste tick (#59). */
+  subpressao?: boolean;
+  /** Junção com a coluna rompida (subpressão além do limite do sifão): não conduz. */
+  colunaRompida?: boolean;
   /** Válvula de alívio descarregando (pressão acima do setpoint) neste tick. */
   aliviando: boolean;
   /** Consumo cuja demanda excede a vazão da bomba (déficit) neste tick. */
@@ -83,6 +87,10 @@ const COR: Record<Peca['tipo'], string> = {
   alivio: '#7a4a52',
 };
 
+/** Junção em subpressão / com a coluna rompida (#59) — as mesmas cores da legenda. */
+export const COR_SUBPRESSAO = '#b45309';
+export const COR_COLUNA_ROMPIDA = '#57534e';
+
 export function PecaView({
   peca,
   selecionada,
@@ -96,6 +104,8 @@ export function PecaView({
   tuboVeloz,
   golpeAriete,
   cavitando,
+  subpressao = false,
+  colunaRompida = false,
   aliviando,
   consumoInsuficiente,
   temaClaro,
@@ -171,7 +181,14 @@ export function PecaView({
       ) : peca.tipo === 'juncao' ? (
         // Junção = hexágono (evoca uma luva/porca de tubo — peça de conexão).
         // Distinto do círculo (bomba) e do losango (sensor).
-        <Line closed points={hexagono(w / 2)} fill={COR.juncao} stroke={borda} strokeWidth={larguraBorda} />
+        // Em subpressão (acima da linha piezométrica) fica âmbar-escuro; com a coluna rompida, cinza (não conduz) — #59.
+        <Line
+          closed
+          points={hexagono(w / 2)}
+          fill={colunaRompida ? COR_COLUNA_ROMPIDA : subpressao ? COR_SUBPRESSAO : COR.juncao}
+          stroke={borda}
+          strokeWidth={larguraBorda}
+        />
       ) : peca.tipo === 'quadro' ? (
         // Quadro de comandos = painel retangular com "luzes" (MCC). Distinto dos demais pela forma larga + fileira de indicadores no topo.
         <>
