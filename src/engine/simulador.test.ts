@@ -8,6 +8,7 @@ import {
   _resetContadorIds,
 } from '../domain/factory';
 import { serializarProjeto } from '../domain/schema';
+import { ATENUACAO_GOLPE_LENTO, celeridadeGolpeMs, pressaoHidrostaticaKPa, sobrepressaoGolpeKPa } from './fisica';
 import type {
   CanalQuadro,
   Peca,
@@ -2614,5 +2615,35 @@ describe('limite do passo na rede de junções', () => {
     expect(refluxos).toEqual([]);
     expect(nivel(p, 'A')).toBeCloseTo(2 / 3, 6);
     expect(nivel(p, 'B')).toBeCloseTo(2 / 3, 6);
+  });
+});
+
+// ===========================================================================
+// Golpe de aríete: a pressão estática da linha entra na conta (#101)
+// ===========================================================================
+describe('golpe de aríete com a pressão estática', () => {
+  // Mesmo fluxo (A superfície 5 → B superfície 0) e mesma velocidade; muda só a cota do tubo.
+  const cenario = (cotaTubo: number, teto: number) =>
+    tick(
+      projeto(
+        [res('A', { nivel: 5 }), res('B', {}), { ...tubo('T', { diametro: 100, pressaoNominal: teto }), cota: cotaTubo }],
+        [criarConexao('A', 'T'), criarConexao('T', 'B')],
+      ),
+    );
+  const surto = (): number => {
+    const v = velocidadeTuboMs(cenario(0, 1e9).vazoes['T']!, 100);
+    return ATENUACAO_GOLPE_LENTO * sobrepressaoGolpeKPa(v, celeridadeGolpeMs(undefined));
+  };
+
+  it('a mesma velocidade dispara numa linha baixa e não numa alta', () => {
+    const teto = surto() + 100; // o surto sozinho fica 100 kPa abaixo do teto
+    expect(cenario(5, teto).golpeAriete).not.toContain('T'); // tubo na superfície: estática 0
+    expect(cenario(-20, teto).golpeAriete).toContain('T'); // 25 m de coluna ≈ 245 kPa
+  });
+
+  it('a estática é a da maior carga das pontas acima da cota do tubo', () => {
+    const teto = surto() + pressaoHidrostaticaKPa(5); // a coluna de 5 m (A) sobre o tubo na cota 0 + o surto
+    expect(cenario(0, teto + 1).golpeAriete).not.toContain('T');
+    expect(cenario(0, teto - 1).golpeAriete).toContain('T');
   });
 });
