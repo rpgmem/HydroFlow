@@ -76,7 +76,8 @@ export function calcularTubo(
     const excesso = (up.props.nivel ?? 0) - ladrao.nivel;
     if (excesso <= 1e-9) return 0; // abaixo do lábio → sem transbordo
     const q = vazaoDe(excesso * kL);
-    fluxos.push({ origem: up.id, destino: down?.id ?? null, vazao: q });
+    // O transbordo para na borda: no passo, só o excedente sai (#107).
+    fluxos.push({ origem: up.id, destino: down?.id ?? null, vazao: q, limite: { dhM: excesso * kL, nivela: false, tomada: ladrao.nivel } });
     ladroesAtivos.push(tubo.id);
     return q;
   }

@@ -2,7 +2,13 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
-## [1.76.0] — Junção estreita como orifício
+## [1.77.0] — Limite do passo em grupo
+
+### Corrigido
+
+- **Limite do passo** (#107): tubos em paralelo entre os mesmos tanques recebiam cada um o limite inteiro e os níveis voltavam a se cruzar; agora o par divide o volume que o nivela, e os fluxos de um mesmo bocal dividem a água acima dele. A escala contra esvaziar demais passa a usar os volumes já limitados (um tubo quase nivelado cortava o consumo ao lado), e o ladrão drena só o excedente acima da borda.
+
+ — Junção estreita como orifício
 
 ### Corrigido
 
