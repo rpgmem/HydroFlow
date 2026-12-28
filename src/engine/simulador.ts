@@ -56,6 +56,7 @@ import {
   pvaporAguaKPa,
   npshDisponivelM,
   PRESSAO_ATM_KPA,
+  pressaoHidrostaticaKPa,
 } from './fisica';
 import { metrosPorComprimento, UNIDADES_CANONICAS } from '../domain/unidades';
 import { arbitrarBomba, avaliarSensor, avaliarSequencia, boiaAberta, type Decisao } from './arbitragem';
@@ -367,12 +368,15 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
     if (v > velRef + 1e-6) tubosVelozes.push(p.id);
   }
 
-  // Risco de golpe de aríete (indicador PERMANENTE): a sobrepressão de Joukowsky numa parada súbita (ΔP = ρ·a·v) passaria do teto de pressão do tubo. Só um
-  // aviso — não altera a física (o motor é quase-estático).
+  // Risco de golpe de aríete (indicador PERMANENTE): a pressão estática da linha somada à sobrepressão de Joukowsky numa parada súbita (ΔP = ρ·a·v)
+  // passaria do teto de pressão do tubo. A estática (#101) é a da maior carga entre os reservatórios das duas pontas, acima da cota do tubo — com o fluxo
+  // parado, a linha fica sob essa coluna; um tubo baixo sob muitos metros de água chega mais perto do teto. Só um aviso — não altera a física (o motor é
+  // quase-estático).
   // Só o DESARME de bomba é abrupto (surto cheio); registro/boia/gravidade fecham devagar → surto atenuado. Por isso os tubos fora de linha de bomba usam o fator.
   const limiteGolpe = proj.configuracaoSimulacao.limiteGolpeArieteKPa ?? LIMITE_GOLPE_PADRAO_KPA;
   const tubosBomba = coletarTubosDeBomba(idx);
   const golpeAriete: string[] = [];
+  const kLGolpe = metrosPorComprimento(u);
   for (const p of proj.pecas) {
     if (!isTubo(p)) continue;
     const v = velocidadeTuboMs(vazoesM3[p.id] ?? 0, p.props.diametro);
@@ -381,7 +385,9 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
     // Celeridade conforme o material (PVC amortece; metal/concreto propagam mais)
     // e atenuação de fechamento lento fora das linhas de bomba.
     const fator = tubosBomba.has(p.id) ? 1 : ATENUACAO_GOLPE_LENTO;
-    if (fator * sobrepressaoGolpeKPa(v, celeridadeGolpeMs(p.props.material)) > teto) golpeAriete.push(p.id);
+    const cargas = [idx.resolverReservatorio(p.id, 'up'), idx.resolverReservatorio(p.id, 'down')].filter((r) => r !== null).map((r) => cargaM(r, kLGolpe));
+    const estaticaKPa = cargas.length ? pressaoHidrostaticaKPa(Math.max(...cargas) - (p.cota ?? 0) * kLGolpe, g) : 0;
+    if (estaticaKPa + fator * sobrepressaoGolpeKPa(v, celeridadeGolpeMs(p.props.material)) > teto) golpeAriete.push(p.id);
   }
 
   // Risco de cavitação (NPSH): para cada bomba LIGADA com NPSH requerido informado, o NPSH disponível na sucção — pressão atmosférica menos a de

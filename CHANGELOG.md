@@ -2,7 +2,13 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
-## [1.74.0] — Passo de tempo na rede de junções
+## [1.75.0] — Golpe de aríete com a pressão da linha
+
+### Corrigido
+
+- **Alerta de golpe de aríete** (#101): só a sobrepressão de Joukowsky era comparada com o teto do tubo, como se a linha estivesse à pressão atmosférica. Agora soma-se a pressão estática — a maior carga entre os reservatórios das pontas, acima da cota do tubo —, e a mesma parada dispara numa linha baixa e não numa alta.
+
+ — Passo de tempo na rede de junções
 
 ### Corrigido
 
