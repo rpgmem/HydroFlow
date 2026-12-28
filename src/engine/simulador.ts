@@ -290,6 +290,7 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
   const hAtmVaporM = npshDisponivelM(0, pvapor, PRESSAO_ATM_KPA, g);
   const subpressao: string[] = [];
   const colunaRompida: string[] = [];
+  const conexoesFonteResolvidas = new Set<string>(); // saídas de fonte que entram numa rede de junções (o resto segue com calcularFonte)
   resolverGravidadeComJuncoes(
     idx,
     g,
@@ -307,6 +308,7 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
     hAtmVaporM,
     subpressao,
     colunaRompida,
+    conexoesFonteResolvidas,
   );
 
   // Elementos ATIVOS: além da própria vazão, anotam a vazão nos tubos em série pelos quais empurram a água (para a telemetria/animação refletir o fluxo que
@@ -314,7 +316,7 @@ export function tick(projeto: ProjetoSimulacao, tempoAtual = 0): ResultadoTick {
   for (const p of proj.pecas) {
     if (driversResolvidos.has(p.id)) continue;
     if (isBomba(p)) vazoesM3[p.id] = calcularBomba(idx, p, g, u, tempoAtual, fluxos, vazoesM3, consumoInsuficiente, bombasASeco, atrito, modeloAtrito, muPas);
-    else if (isFonte(p)) vazoesM3[p.id] = calcularFonte(idx, p, u, tempoAtual, fluxos, vazoesM3);
+    else if (isFonte(p)) vazoesM3[p.id] = (vazoesM3[p.id] ?? 0) + calcularFonte(idx, p, u, tempoAtual, fluxos, vazoesM3, conexoesFonteResolvidas);
     else if (isConsumo(p)) vazoesM3[p.id] = calcularConsumo(idx, p, g, u, tempoAtual, fluxos, vazoesM3, atrito, modeloAtrito, muPas);
     else if (isAlivio(p)) vazoesM3[p.id] = calcularAlivio(idx, p, g, u, fluxos, vazoesM3, aliviosAtivos, atrito, modeloAtrito, muPas);
   }

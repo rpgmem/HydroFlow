@@ -24,6 +24,7 @@ import { vazaoBombaOperacao, vazaoGravidadeM3, COMPRIMENTO_PADRAO_M, HW_C_PADRAO
 import { RUGOSIDADE_PADRAO_MM } from './fisica';
 import { metrosPorComprimento } from '../domain/unidades';
 import { reservatorioVazio, type FluxoResolvido, type GrafoIndex } from './grafo';
+import { boiaAberta } from './arbitragem';
 import { hfTubosM } from './vazaoPecas';
 import { valorNoTempo } from '../domain/geradorVazao';
 
@@ -37,6 +38,15 @@ interface ContribBomba {
   tubosSuc: string[];
   peId: string;
   run: ArestaRede;
+}
+
+/** Consumo ligado à rede: retira `min(demanda, capacidade do run sobre a carga acima da saída)` — a saída está à pressão atmosférica na `cota` do consumo. */
+interface ContribConsumo {
+  no: string;
+  demM3: number;
+  saidaM: number;
+  run: ArestaRede;
+  peId: string;
 }
 
 /** Uma aresta da rede: um "run" de tubos em série entre dois nós (junção/reserv.). */
@@ -67,8 +77,7 @@ interface ArestaRede {
  * Elevação de junção (#59): a carga resolvida é a PIEZOMÉTRICA, que já embute a elevação — por isso a `cota` da junção não entra no balanço (somá-la contaria a
  * elevação duas vezes). Ela entra na PRESSÃO do nó: carga − cota. Abaixo de zero, a junção está acima da linha piezométrica (ponto alto / sifão) e vai para
  * `subpressao`. Abaixo de −`hAtmVaporM` (a coluna que a atmosfera sustenta acima da pressão de vapor, ~10 m de água), a coluna ROMPE: a junção vai também para
- * `colunaRompida` e deixa de conduzir — os runs que a tocam ficam sem vazão. Vale para junções SEM terminal (o ponto alto de um sifão); numa junção com
- * consumo/fonte/bomba a carga reflete a demanda fixa, não a elevação. Rompe-se uma junção por rodada, a pior, e a rede é
+ * `colunaRompida` e deixa de conduzir — os runs que a tocam e os consumos ligados a ela ficam sem vazão. Rompe-se uma junção por rodada, a pior, e a rede é
  * resolvida de novo, porque romper uma alivia as demais.
  */
 export function resolverGravidadeComJuncoes(
@@ -88,6 +97,7 @@ export function resolverGravidadeComJuncoes(
   hAtmVaporM: number,
   subpressao: string[],
   colunaRompida: string[],
+  conexoesFonteResolvidas: Set<string>,
 ): void {
   const kL = metrosPorComprimento(u);
   const ehCandidato = (p: Peca | undefined): p is PecaDe<'tubo'> =>
@@ -236,6 +246,7 @@ export function resolverGravidadeComJuncoes(
     const ofertasTerm: { origem: string | null; vol: number; no: string }[] = [];
     const demandasTerm: { destino: string | null; vol: number; no: string }[] = [];
     const contribBombas: ContribBomba[] = []; // bombas acopladas (atrito)
+    const contribConsumos: ContribConsumo[] = []; // consumos: retirada dependente da carga do nó
     for (const t of terminais) {
       const pe = idx.porId.get(t)!;
       // acha o run do terminal até o nó (junção/reservatório) da rede.
@@ -249,13 +260,28 @@ export function resolverGravidadeComJuncoes(
       const noAtar = run.b;
       let q = 0; // m³/s, + = entra no nó
       if (isConsumo(pe)) {
+        // A retirada depende da carga do nó (o tubo do consumo e a cota da saída a limitam): resolvida no Gauss-Seidel e finalizada após o solve (#87).
         const dem = pe.props.aberto === false ? 0 : valorNoTempo(pe.props.gerador, tempo);
-        const qm = vazaoParaM3(Math.max(0, dem), u);
-        q = -qm; // consumo RETIRA
-        if (qm > 0) demandasTerm.push({ destino: null, vol: qm, no: noAtar }); // descarta ao ambiente
+        contribConsumos.push({ no: noAtar, demM3: vazaoParaM3(Math.max(0, dem), u), saidaM: (pe.cota ?? 0) * kL, run, peId: pe.id });
+        driversResolvidos.add(pe.id);
+        continue;
       } else if (isFonte(pe)) {
-        q = vazaoParaM3(Math.max(0, valorNoTempo(pe.props.gerador, tempo)), u); // fonte injeta
+        // Só a saída que entra NESTA rede: as demais seguem com `calcularFonte` (divisão por `vazaoAlocada`). A boia da fonte vigia o reservatório a jusante
+        // dessa saída (#87).
+        const saidas = idx.saida.get(pe.id) ?? [];
+        const c = saidas.find((x) => x.destino === run.tubos[0] || x.destino === run.b);
+        if (!c) continue;
+        conexoesFonteResolvidas.add(c.id);
+        const vazaoFonte = valorNoTempo(pe.props.gerador, tempo);
+        let qUser = saidas.length > 1 ? (c.vazaoAlocada ?? 0) : (c.vazaoAlocada ?? vazaoFonte);
+        const alvo = idx.resolverFluxo(c.destino, 'down').res;
+        if (pe.props.boia && alvo && !boiaAberta(pe.props.boia, alvo.props.nivel ?? 0, true)) qUser = 0;
+        q = vazaoParaM3(Math.max(0, qUser), u); // fonte injeta
         if (q > 0) ofertasTerm.push({ origem: null, vol: q, no: noAtar }); // vem do ambiente
+        injecao.set(noAtar, (injecao.get(noAtar) ?? 0) + q);
+        runsTerminais.push({ run, q, para: noAtar, id: pe.id });
+        vazoes[pe.id] = (vazoes[pe.id] ?? 0) + q; // as outras saídas somam em `calcularFonte`
+        continue;
       } else if (isBomba(pe)) {
         if (pe.props.ligada) {
           const suc = idx.resolverReservatorio(pe.id, 'up', true);
@@ -306,7 +332,7 @@ export function resolverGravidadeComJuncoes(
       driversResolvidos.add(pe.id);
     }
 
-    if (resSet.size === 0 && injecao.size === 0 && contribBombas.length === 0) continue; // nada a mover
+    if (resSet.size === 0 && injecao.size === 0 && contribBombas.length === 0 && contribConsumos.length === 0) continue; // nada a mover
     if (arestas.length === 0) continue;
 
     // Bombas acopladas por nó + a vazão da bomba dada a carga do nó `hJ`: ponto de operação (curva ∩ sistema) com a estática = hJ − carga da sucção e o atrito
@@ -320,6 +346,12 @@ export function resolverGravidadeComJuncoes(
     const qBomba = (b: ContribBomba, hJ: number): number =>
       Math.max(0, vazaoBombaOperacao(b.baseM3, b.kEffM3, hJ - b.sucHeadM, (x) => hfTubosM(idx, b.tubosSuc, x, u, g, modelo, muPas)));
 
+    const consumosPorNo = new Map<string, ContribConsumo[]>();
+    for (const c of contribConsumos) {
+      const arr = consumosPorNo.get(c.no);
+      if (arr) arr.push(c);
+      else consumosPorNo.set(c.no, [c]);
+    }
     const arestasDe = new Map<string, ArestaRede[]>();
     for (const j of juncSet) arestasDe.set(j, []);
     for (const ar of arestas) {
@@ -342,6 +374,9 @@ export function resolverGravidadeComJuncoes(
         rugosidadeMM: ar.rugosidadeMM,
         muPas,
       });
+    // Retirada do consumo com o nó na carga `hJ`: a demanda, limitada pelo que o run entrega sobre a carga acima da saída (zero com o nó abaixo dela).
+    const qConsumo = (c: ContribConsumo, hJ: number): number =>
+      c.demM3 > 0 ? Math.min(c.demM3, magVazao(c.run, Math.max(0, hJ - c.saidaM))) : 0;
     const rompidas = new Set<string>(); // junções com a coluna rompida (não conduzem)
     const fluxoEntra = (ar: ArestaRede, hJ: number, outro: string): number => {
       if (rompidas.has(outro)) return 0;
@@ -362,10 +397,12 @@ export function resolverGravidadeComJuncoes(
           const outros = inc.map((ar) => (ar.a === j ? ar.b : ar.a));
           const inj = injecao.get(j) ?? 0;
           const bombas = bombasPorNo.get(j) ?? [];
+          const consumos = consumosPorNo.get(j) ?? [];
           const net = (h: number): number =>
             inc.reduce((s, ar, k) => s + fluxoEntra(ar, h, outros[k]!), 0) +
             inj +
-            bombas.reduce((s, b) => s + qBomba(b, h), 0); // bomba injeta no nó
+            bombas.reduce((s, b) => s + qBomba(b, h), 0) - // bomba injeta no nó
+            consumos.reduce((s, c) => s + qConsumo(c, h), 0); // consumo retira
           const hs = outros.map(cargaDe);
           let lo = Math.min(...hs);
           let hi = Math.max(...hs);
@@ -383,22 +420,14 @@ export function resolverGravidadeComJuncoes(
         if (maxD < 1e-7) break;
       }
     };
-    // Pressão do nó (m de coluna) = carga − cota. Rompe a pior junção abaixo do limite do sifão e resolve de novo, até nenhuma passar dele. Só junções SEM
-    // terminal entram: onde um consumo/fonte/bomba se liga, a carga é o que a demanda FIXA impõe (pode ir a −∞ quando a gravidade não a acompanha) — é o
-    // déficit do modelo de demanda, não um ponto alto, e rompê-la zeraria a rede toda.
-    const comTerminal = new Set<string>([
-      ...runsTerminais.map((rt) => rt.para),
-      ...ofertasTerm.map((o) => o.no),
-      ...demandasTerm.map((d) => d.no),
-      ...contribBombas.map((b) => b.no),
-    ]);
+    // Pressão do nó (m de coluna) = carga − cota. Rompe a pior junção abaixo do limite do sifão e resolve de novo, até nenhuma passar dele.
     const cotaM = (id: string): number => (idx.porId.get(id)?.cota ?? 0) * kL;
     const pressaoM = (id: string): number => cargaDe(id) - cotaM(id);
     for (let rodada = 0; rodada <= juncSet.size; rodada++) {
       resolverCargas();
       let pior: string | null = null;
       for (const j of juncSet) {
-        if (comTerminal.has(j) || rompidas.has(j) || pressaoM(j) >= -hAtmVaporM) continue;
+        if (rompidas.has(j) || pressaoM(j) >= -hAtmVaporM) continue;
         if (pior === null || pressaoM(j) < pressaoM(pior)) pior = j;
       }
       if (pior === null) break;
@@ -408,7 +437,7 @@ export function resolverGravidadeComJuncoes(
       if (rompidas.has(j)) {
         subpressao.push(j);
         colunaRompida.push(j);
-      } else if (!comTerminal.has(j) && pressaoM(j) < -1e-9) subpressao.push(j);
+      } else if (pressaoM(j) < -1e-9) subpressao.push(j);
     }
 
     // --- Aplica: fluxo por aresta, net por reservatório, telemetria + refluxo.
@@ -434,6 +463,14 @@ export function resolverGravidadeComJuncoes(
     // recebe `q` direto (ele já converte para o sinal origem→destino de cada tubo).
     // Passar -q invertia o sinal: um tubo entre uma junção e um consumo (água indo para o consumo, sentido normal) aparecia como refluxo (violeta) sem ser.
     for (const { run, q } of runsTerminais) anotar(run, q);
+
+    // --- Finaliza os CONSUMOS na carga já resolvida do nó: a vazão ENTREGUE (não a demandada) vai à telemetria e vira demanda de volume (#87).
+    for (const c of contribConsumos) {
+      const q = rompidas.has(c.no) ? 0 : qConsumo(c, cargaDe(c.no));
+      vazoes[c.peId] = q;
+      anotar(c.run, -q); // run consumo→nó: a água sai do nó, contra a→b
+      if (q > 0) demandasTerm.push({ destino: null, vol: q, no: c.no });
+    }
 
     // --- Finaliza as bombas ACOPLADAS (atrito): a vazão é o ponto de operação na carga JÁ resolvida do nó. Anota o cano de sucção (fora da rede), o run até o
     // nó e vira uma OFERTA de volume com origem na sucção.

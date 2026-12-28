@@ -2,7 +2,15 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
-## [1.66.0] — Junção acima da linha piezométrica (subpressão e sifão)
+## [1.67.0] — Consumo e fonte na junção
+
+### Corrigido
+
+- **Consumo ligado a uma junção** (#87): recebia a demanda inteira, sem nenhum limite do tubo nem da carga — a rede afundava a carga da junção o quanto fosse preciso. Agora retira `min(demanda, vazão do seu tubo sobre a carga do nó acima da cota da saída)`, resolvido junto com as cargas da rede, e a telemetria mostra a vazão **entregue**. Projetos com consumo em junção podem entregar menos que antes.
+- **Fonte ligada a uma junção** (#87): ignorava a boia e mandava toda a vazão para a junção, deixando as demais saídas sem nada. Agora só a saída que entra na rede é tratada lá, com a boia e a `vazaoAlocada`; as outras seguem a divisão normal.
+- O alerta de subpressão/coluna rompida (#59) deixa de excluir junções com terminal, que existia só porque o consumo afundava a carga.
+
+ — Junção acima da linha piezométrica (subpressão e sifão)
 
 ### Adicionado
 
