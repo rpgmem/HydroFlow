@@ -493,7 +493,7 @@ export function BombaForm({ props, emExecucao, upd, u, projeto, pecaId, dispatch
   const modelo = modeloBombaPorId(props.modeloBomba);
   const escolherModelo = (id: string): void => {
     const m = modeloBombaPorId(id);
-    if (m) upd({ modeloBomba: m.id, vazaoNominal: m.vazaoNominal, alturaNominal: m.alturaNominal, npshRequerido: m.npshRequerido });
+    if (m) upd({ modeloBomba: m.id, vazaoNominal: m.vazaoNominal, alturaNominal: m.alturaNominal, alturaFechamento: m.alturaFechamento, npshRequerido: m.npshRequerido });
     else upd({ modeloBomba: undefined });
   };
   return (
@@ -531,6 +531,7 @@ export function BombaForm({ props, emExecucao, upd, u, projeto, pecaId, dispatch
               vazao: exibirVazao(modelo.vazaoNominal, projeto.unidades).toFixed(2),
               uVazao: u.vazao,
               altura: exibirComprimento(modelo.alturaNominal, projeto.unidades).toFixed(1),
+              fechamento: exibirComprimento(modelo.alturaFechamento, projeto.unidades).toFixed(1),
               uComp: u.comp,
               npsh: modelo.npshRequerido !== undefined
                 ? `${exibirComprimento(modelo.npshRequerido, projeto.unidades).toFixed(1)} ${u.comp}`
@@ -554,6 +555,19 @@ export function BombaForm({ props, emExecucao, upd, u, projeto, pecaId, dispatch
           />
           <p className="telemetry" style={{ marginTop: -4 }}>
             {t('form.alturaNominalDica')}
+          </p>
+          {/* Altura de fechamento (shut-off): com ela a curva passa pelo ponto nominal e zera aqui (#88). */}
+          <Num
+            label={t('form.alturaFechamento')}
+            unidade={u.comp}
+            unidades={projeto.unidades}
+            dim="comp"
+            value={props.alturaFechamento ?? 0}
+            step={0.5}
+            onChange={(v) => upd({ alturaFechamento: v > 0 ? v : undefined, modeloBomba: undefined })}
+          />
+          <p className="telemetry" style={{ marginTop: -4 }}>
+            {t('form.alturaFechamentoDica')}
           </p>
         </>
         )

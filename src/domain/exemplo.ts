@@ -25,6 +25,7 @@ import type {
   PropsTubo,
 } from './types';
 import { SCHEMA_VERSION } from './types';
+import { modeloBombaPorId } from './bombasCatalogo';
 import { converterMagnitudesParaSI } from './migracao';
 import { metrosPorComprimento, m3PorVolume } from './unidades';
 
@@ -108,6 +109,7 @@ export function projetoExemplo(): ProjetoSimulacao {
           // Altura nominal de recalque 42 m: a curva é derivada e a altura real da instalação (~16–21 m até o superior) reduz bastante a vazão; com o
           // atrito ligado, a perda de sucção/recalque reduz ainda mais (ponto de operação). Mostra o efeito da altura e do atrito juntos.
           alturaNominal: 42,
+          alturaFechamento: modeloBombaPorId('sup-centr-10')?.alturaFechamento,
           npshRequerido: 4.8,
           sensores: ['boia_eletronica_c1', 'boia_eletronica_inferior'],
           ligada: false,
@@ -177,6 +179,7 @@ export function projetoExemplo(): ProjetoSimulacao {
           modeloBomba: 'sup-centr-7-5',
           vazaoNominal: 35 / 3.6, // 35 m³/h ÷ 3,6 (autorado em L/s → SI)
           alturaNominal: 38,
+          alturaFechamento: modeloBombaPorId('sup-centr-7-5')?.alturaFechamento,
           npshRequerido: 4.2,
           sensores: ['boia_eletronica_c2'],
           ligada: false,

@@ -20,7 +20,7 @@ import {
   type Unidades,
 } from '../domain/types';
 import { areaTuboM2, vazaoParaM3 } from './geometria';
-import { vazaoBombaOperacao, vazaoGravidadeM3, COMPRIMENTO_PADRAO_M, HW_C_PADRAO, type ModeloAtrito } from './hidraulica';
+import { curvaBomba, vazaoBombaOperacao, vazaoGravidadeM3, COMPRIMENTO_PADRAO_M, HW_C_PADRAO, type ModeloAtrito } from './hidraulica';
 import { RUGOSIDADE_PADRAO_MM } from './fisica';
 import { metrosPorComprimento } from '../domain/unidades';
 import { reservatorioVazio, type FluxoResolvido, type GrafoIndex } from './grafo';
@@ -288,41 +288,21 @@ export function resolverGravidadeComJuncoes(
           if (suc && reservatorioVazio(suc)) {
             bombasASeco.push(pe.id);
           } else if (suc) {
-            const kEffUser =
-              pe.props.alturaNominal && pe.props.alturaNominal > 0
-                ? pe.props.vazaoNominal / pe.props.alturaNominal
-                : pe.props.curva
-                  ? pe.props.curva.k
-                  : 0;
-            const sucHeadM = cargaRes(suc);
-            const tubosSuc = idx.resolverFluxo(pe.id, 'up').tubos;
-            if (atrito) {
-              // Ponto de operação ACOPLADO à rede: a vazão da bomba depende da carga do nó (que já inclui o atrito a jusante) + o atrito da
-              // sucção. Resolvida no Gauss-Seidel; finalizada após o solve.
-              contribBombas.push({
-                no: noAtar,
-                sucId: suc.id,
-                sucHeadM,
-                baseM3: vazaoParaM3(pe.props.vazaoNominal, u),
-                kEffM3: vazaoParaM3(kEffUser, u),
-                tubosSuc,
-                peId: pe.id,
-                run,
-              });
-              driversResolvidos.add(pe.id);
-              continue; // injeção/oferta/telemetria da bomba são feitas após o solve
-            }
-            // Sem atrito: vazão forçada pela altura estática (comportamento de sempre).
-            const liftM = repHead - sucHeadM;
-            q = vazaoParaM3(Math.max(0, pe.props.vazaoNominal - kEffUser * liftM), u);
-            if (q > 0) {
-              ofertasTerm.push({ origem: suc.id, vol: q, no: noAtar }); // entrega DA sucção
-              // Telemetria dos canos de SUCÇÃO (fora da rede): carregam a vazão.
-              for (const tb of tubosSuc) {
-                vazoes[tb] = q;
-                resolvidos.add(tb);
-              }
-            }
+            const curva = curvaBomba(pe.props);
+            // Ponto de operação ACOPLADO à rede, com ou sem atrito (#88): a bomba vence a carga do NÓ (não a do reservatório mais alto da rede) + o atrito
+            // da sucção e do seu recalque até o nó. Resolvida no Gauss-Seidel; finalizada após o solve.
+            contribBombas.push({
+              no: noAtar,
+              sucId: suc.id,
+              sucHeadM: cargaRes(suc),
+              baseM3: vazaoParaM3(curva.base, u),
+              kEffM3: vazaoParaM3(curva.k, u),
+              tubosSuc: idx.resolverFluxo(pe.id, 'up').tubos,
+              peId: pe.id,
+              run,
+            });
+            driversResolvidos.add(pe.id);
+            continue; // injeção/oferta/telemetria da bomba são feitas após o solve
           }
         }
       }
@@ -344,7 +324,12 @@ export function resolverGravidadeComJuncoes(
       else bombasPorNo.set(b.no, [b]);
     }
     const qBomba = (b: ContribBomba, hJ: number): number =>
-      Math.max(0, vazaoBombaOperacao(b.baseM3, b.kEffM3, hJ - b.sucHeadM, (x) => hfTubosM(idx, b.tubosSuc, x, u, g, modelo, muPas)));
+      Math.max(
+        0,
+        vazaoBombaOperacao(b.baseM3, b.kEffM3, hJ - b.sucHeadM, (x) =>
+          atrito ? hfTubosM(idx, [...b.tubosSuc, ...b.run.tubos], x, u, g, modelo, muPas) : 0,
+        ),
+      );
 
     const consumosPorNo = new Map<string, ContribConsumo[]>();
     for (const c of contribConsumos) {

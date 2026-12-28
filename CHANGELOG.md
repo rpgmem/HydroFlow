@@ -2,7 +2,19 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
-## [1.67.0] — Consumo e fonte na junção
+## [1.68.0] — Curva da bomba pelo ponto nominal
+
+### Corrigido
+
+- **Curva das bombas do catálogo** (#88): o ponto nominal era tratado como os extremos da curva (vazão nominal a 0 m, zero na altura nominal) — na altura nominal a bomba entregava zero. Agora a curva passa pelo ponto nominal e zera na nova **altura de fechamento** (shut-off), tirada da reta dos extremos da faixa de operação do modelo: o desvio para a faixa cai de até 100% para até ~17%. As bombas do projeto-exemplo e dos projetos salvos com modelo do catálogo recebem a altura de fechamento ao carregar e passam a entregar **mais** vazão.
+- **Bomba com várias saídas** (#88): cada saída usava a curva cheia sobre a sua parcela, e a altura de fechamento caía pela metade com duas saídas. Agora é uma curva só, repartida.
+- **Bomba ligada a uma junção** (#88): sem atrito, vencia a carga do reservatório mais alto da rede, e não a da junção; com atrito, a perda no recalque até a junção ficava de fora.
+
+### Adicionado
+
+- Campo **Altura de fechamento** no inspetor da bomba personalizada; o readout do modelo mostra o fechamento.
+
+ — Consumo e fonte na junção
 
 ### Corrigido
 
