@@ -2,7 +2,13 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
-## [1.75.0] — Golpe de aríete com a pressão da linha
+## [1.76.0] — Junção estreita como orifício
+
+### Corrigido
+
+- **Junção mais estreita que os tubos** (#102): com o atrito por Darcy-Weisbach, a lei do tubo recebia a área da junção com o diâmetro do tubo — o atrito saía com a velocidade de um e o diâmetro do outro, e a vazão caía a ~29% da correta. Agora a junção é um orifício: dá a velocidade de saída, e o atrito é o de cada tubo, com a sua velocidade e o seu diâmetro.
+
+ — Golpe de aríete com a pressão da linha
 
 ### Corrigido
 

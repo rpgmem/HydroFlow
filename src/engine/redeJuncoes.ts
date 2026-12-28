@@ -55,7 +55,10 @@ interface ContribConsumo {
 interface ArestaRede {
   a: string;
   b: string;
+  /** Menor seção do caminho (m²): a dos tubos ou, se for mais estreita, a da junção numa ponta — a que dá a velocidade de saída. */
   area: number;
+  /** Menor seção dos TUBOS do run (m²), sem a junção — a perda por atrito é a dos tubos, com a velocidade de cada um (#102). */
+  areaTubos: number;
   tubos: string[];
   /** Por tubo: traversal a→b coincide com o sentido origem→destino do tubo? */
   alinhado: Record<string, boolean>;
@@ -197,6 +200,7 @@ export function resolverGravidadeComJuncoes(
             a: de,
             b: cur,
             area: tubos.length ? area : areaTuboM2(1000),
+            areaTubos: tubos.length ? area : areaTuboM2(1000),
             tubos,
             alinhado,
             tapB,
@@ -366,9 +370,11 @@ export function resolverGravidadeComJuncoes(
       carga.set(j, hs.length ? hs.reduce((s, x) => s + x, 0) / hs.length : repHead);
     }
     // Magnitude da vazão numa aresta para uma carga |dh| (m): Torricelli puro ou, com o atrito ligado, a lei do tubo (Hazen-Williams/Darcy-Weisbach).
-    // Com mais de um tubo no run e o atrito ligado, as perdas se somam tubo a tubo (#89); um tubo só usa a própria lei.
+    // Com mais de um tubo no run e o atrito ligado, as perdas se somam tubo a tubo (#89); um tubo só usa a própria lei. Uma junção mais estreita que os
+    // tubos é um orifício: dá a velocidade de saída, mas o atrito continua sendo o de cada tubo, com a velocidade e o diâmetro dele (#102). Antes a lei do
+    // tubo recebia a área da junção com o diâmetro do tubo, e o atrito saía com a velocidade de um e o diâmetro do outro.
     const magVazao = (ar: ArestaRede, absDh: number): number =>
-      atrito && ar.tubos.length > 1
+      atrito && (ar.tubos.length > 1 || ar.area < ar.areaTubos)
         ? vazaoSerieM3(ar.area, absDh, g, (q) => hfTubosM(idx, ar.tubos, q, u, g, modelo, muPas))
         : vazaoGravidadeM3(atrito, ar.area, ar.diamMinMM, ar.comprimentoM, ar.coefC, absDh, g, {
             modelo,
