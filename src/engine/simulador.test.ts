@@ -2589,3 +2589,30 @@ describe('vazão máxima da bomba', () => {
     expect(r.vazoes['P']).toBeCloseTo(0.012, 9);
   });
 });
+
+// ===========================================================================
+// Limite por passo na rede de junções (#100)
+// ===========================================================================
+describe('limite do passo na rede de junções', () => {
+  const nivel = (p: ProjetoSimulacao, id: string): number => (p.pecas.find((x) => x.id === id)!.props as PropsReservatorio).nivel ?? 0;
+  const tanque = (id: string, n: number): Peca => res(id, { largura: 0.1, comprimento: 0.1, nivel: n });
+
+  it('tanques ligados por uma junção param no nível comum, sem cruzar nem refluxo piscando', () => {
+    let p = projeto(
+      [tanque('A', 2), tubo('ta'), { id: 'J', tipo: 'juncao', x: 0, y: 0, props: {} }, tubo('tb'), tanque('B', 0), tubo('tc'), tanque('C', 0)],
+      [criarConexao('A', 'ta'), criarConexao('ta', 'J'), criarConexao('J', 'tb'), criarConexao('tb', 'B'), criarConexao('J', 'tc'), criarConexao('tc', 'C')],
+    );
+    p.configuracaoSimulacao = { ...p.configuracaoSimulacao, dt: 1 };
+    const refluxos: string[] = [];
+    for (let i = 0; i < 30; i++) {
+      const r = tick(p);
+      refluxos.push(...r.refluxos);
+      p = r.projeto;
+      expect(nivel(p, 'A')).toBeGreaterThanOrEqual(nivel(p, 'B') - 1e-9);
+      expect(nivel(p, 'A') + nivel(p, 'B') + nivel(p, 'C')).toBeCloseTo(2, 9); // massa
+    }
+    expect(refluxos).toEqual([]);
+    expect(nivel(p, 'A')).toBeCloseTo(2 / 3, 6);
+    expect(nivel(p, 'B')).toBeCloseTo(2 / 3, 6);
+  });
+});
