@@ -25,6 +25,12 @@ export interface FluxoResolvido {
   destino: string | null;
   /** Vazão volumétrica em m³/s, sempre ≥ 0. */
   vazao: number;
+  /**
+   * Limite de um fluxo por GRAVIDADE dentro do tick (#92): a vazão é calculada no início do tick, mas a carga que a move se esgota durante ele. `dhM` é a
+   * carga motriz (m); com `nivela`, o fluxo para quando as superfícies da origem e do destino se encontram (volume dh·A₁·A₂/(A₁+A₂)); sem, quando a origem
+   * desce `dhM` (destino ao ar, ou bocal acima da água). `tomada` é a altura do bocal na origem (unidade do usuário): só a água acima dela sai.
+   */
+  limite?: { dhM: number; nivela: boolean; tomada: number };
 }
 
 /** Carga hidráulica total de um reservatório em METROS: (cota + nível)·kL. */

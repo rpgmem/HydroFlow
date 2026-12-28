@@ -97,7 +97,7 @@ export function calcularTubo(
   const supDown = down ? cargaM(down, kL) : 0; // superfície do destino (0 = ambiente)
   const tapDown = down ? ((down.cota ?? 0) + alturaSai) * kL : 0; // bocal no destino
 
-  // Boia mecânica: fechada interrompe o fluxo (estado calculado no passo 2b, com histerese; normal monitora o destino, reversa monitora a origem).
+  // Boia mecânica: fechada interrompe o fluxo (estado calculado no passo 2b: monitora o destino, fecha no máximo, abre no mínimo e mantém entre os dois).
   if (boia && !(boia.aberta ?? true)) return 0;
 
   // Fluxo natural origem→destino. A origem precisa ter água ACIMA do seu bocal (senão o bocal "chupa ar" e nada sai). A água descarrega no MAIOR entre a
@@ -108,7 +108,7 @@ export function calcularTubo(
     const deltaH = supUp - recebe;
     if (deltaH > 1e-12) {
       const q = vazaoDe(deltaH);
-      fluxos.push({ origem: up.id, destino: down?.id ?? null, vazao: q });
+      fluxos.push({ origem: up.id, destino: down?.id ?? null, vazao: q, limite: { dhM: deltaH, nivela: !!down && supDown >= tapDown, tomada: alturaEnt } });
       return q;
     }
   }
@@ -118,7 +118,7 @@ export function calcularTubo(
     const deltaH = supDown - Math.max(supUp, tapUp);
     if (deltaH > 1e-12) {
       const q = vazaoDe(deltaH);
-      fluxos.push({ origem: down.id, destino: up.id, vazao: q });
+      fluxos.push({ origem: down.id, destino: up.id, vazao: q, limite: { dhM: deltaH, nivela: supUp >= tapUp, tomada: alturaSai } });
       return -q; // sinal indica sentido reverso na telemetria
     }
   }
@@ -246,8 +246,9 @@ export function calcularBomba(
   const upPath = idx.resolverFluxo(bomba.id, 'up');
   if (!upPath.res || !upPath.aberto) return 0;
   const up = upPath.res;
-  // Origem vazia com a bomba ligada = RODANDO A SECO. Não move nada (evita vazão fantasma) e sinaliza o alerta/log — a proteção fica a cargo da boia reversa.
-  if (reservatorioVazio(up)) {
+  // Origem sem água ACIMA do bocal de sucção com a bomba ligada = RODANDO A SECO (#92: o bocal alto "chupa ar" antes de o tanque esvaziar). Não move nada
+  // (evita vazão fantasma) e sinaliza o alerta/log — a proteção fica a cargo da boia reversa.
+  if (reservatorioVazio(up) || (up.props.nivel ?? 0) <= tomadaNoReservatorio(idx, upPath.tubos, up.id) + 1e-9) {
     bombasASeco.push(bomba.id);
     return 0;
   }
@@ -284,7 +285,9 @@ export function calcularBomba(
     let qUser: number;
     let destino: string | null;
     if (dp.res) {
-      const liftM = cargaM(dp.res, kL) - hUp; // carga estática (m) a vencer nesta saída
+      // Carga estática (m) a vencer nesta saída: a superfície do destino ou, com o bocal de recalque acima dela, o próprio bocal (#92).
+      const bocalM = ((dp.res.cota ?? 0) + tomadaNoReservatorio(idx, dp.tubos, dp.res.id)) * kL;
+      const liftM = Math.max(cargaM(dp.res, kL), bocalM) - hUp;
       const baseS = curva.base * s;
       const kEff = curva.k * s;
       // Com o atrito ligado, a vazão é o PONTO DE OPERAÇÃO (curva da bomba ∩ curva do sistema): a perda de carga de sucção + recalque reduz a entrega. Sem
@@ -351,17 +354,8 @@ export function calcularPassagemBomba(
   const kL = metrosPorComprimento(u);
   const up = suc.res;
   const down = rec.res;
-  // Bocal de cada ponta: o do tubo ligado ao reservatório (0 = fundo, ou bomba ligada direto nele).
-  const tomada = (resId: string): number => {
-    for (const id of tubos) {
-      const t = idx.porId.get(id) as PecaDe<'tubo'>;
-      if ((idx.entrada.get(id) ?? []).some((c) => c.origem === resId)) return t.props.alturaEntrada ?? 0;
-      if ((idx.saida.get(id) ?? []).some((c) => c.destino === resId)) return t.props.alturaSaida ?? 0;
-    }
-    return 0;
-  };
-  const tapUp = tomada(up.id);
-  const tapDown = tomada(down.id);
+  const tapUp = tomadaNoReservatorio(idx, tubos, up.id);
+  const tapDown = tomadaNoReservatorio(idx, tubos, down.id);
   const supUp = cargaM(up, kL);
   const supDown = cargaM(down, kL);
   const bocalUp = ((up.cota ?? 0) + tapUp) * kL;
@@ -377,17 +371,32 @@ export function calcularPassagemBomba(
   };
   let q = 0;
   if ((up.props.nivel ?? 0) > tapUp + 1e-9 && supUp - Math.max(supDown, bocalDown) > 1e-12) {
-    q = vazaoDe(supUp - Math.max(supDown, bocalDown));
-    if (q > 0) fluxos.push({ origem: up.id, destino: down.id, vazao: q });
+    const dh = supUp - Math.max(supDown, bocalDown);
+    q = vazaoDe(dh);
+    if (q > 0) fluxos.push({ origem: up.id, destino: down.id, vazao: q, limite: { dhM: dh, nivela: supDown >= bocalDown, tomada: tapUp } });
   } else if (!bomba.props.retencao && (down.props.nivel ?? 0) > tapDown + 1e-9 && supDown - Math.max(supUp, bocalUp) > 1e-12) {
-    const qr = vazaoDe(supDown - Math.max(supUp, bocalUp));
+    const dh = supDown - Math.max(supUp, bocalUp);
+    const qr = vazaoDe(dh);
     if (qr > 0) {
-      fluxos.push({ origem: down.id, destino: up.id, vazao: qr });
+      fluxos.push({ origem: down.id, destino: up.id, vazao: qr, limite: { dhM: dh, nivela: supUp >= bocalUp, tomada: tapDown } });
       q = -qr;
     }
   }
   anotar(q);
   return q;
+}
+
+/**
+ * Altura do bocal (relativa à base, unidade do usuário) pelo qual um caminho de `tubos` toca o reservatório `resId`: `alturaEntrada` do tubo que sai dele,
+ * `alturaSaida` do que chega nele; 0 (fundo) quando nenhum tubo do caminho o toca (peça ligada direto no reservatório).
+ */
+export function tomadaNoReservatorio(idx: GrafoIndex, tubos: readonly string[], resId: string): number {
+  for (const id of tubos) {
+    const t = idx.porId.get(id) as PecaDe<'tubo'>;
+    if ((idx.entrada.get(id) ?? []).some((c) => c.origem === resId)) return t.props.alturaEntrada ?? 0;
+    if ((idx.saida.get(id) ?? []).some((c) => c.destino === resId)) return t.props.alturaSaida ?? 0;
+  }
+  return 0;
 }
 
 /** Diâmetro padrão do orifício de descarga da válvula de alívio (mm). */

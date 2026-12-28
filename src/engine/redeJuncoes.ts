@@ -5,8 +5,8 @@
  * conservando massa no nó. Reservatórios são nós de carga FIXA (a superfície); junções são nós de carga INCÓGNITA, resolvida por iteração (Gauss-Seidel +
  * bisseção) até o fluxo líquido no nó zerar. Cada "run" de tubos em série entre dois nós vira uma aresta: velocidade de saída pela menor seção e, com atrito, a perda somada de cada tubo (#89).
  *
- * O tipo `GrafoIndex`/`FluxoResolvido` e os ajudantes `reservatorioVazio`/ `demandaConsumo` vêm de `simulador.ts` (o índice de grafo e a física comuns).
- * O import de `GrafoIndex`/`FluxoResolvido` é só de TIPO (não cria ciclo em runtime); os dois ajudantes são funções puras hasteadas.
+ * `GrafoIndex`, `FluxoResolvido` e `reservatorioVazio` vêm de `grafo.ts` (o índice de grafo comum), as leis de vazão de `hidraulica.ts` e as perdas de
+ * `vazaoPecas.ts`.
  */
 import {
   isBomba,
@@ -378,9 +378,16 @@ export function resolverGravidadeComJuncoes(
     const qConsumo = (c: ContribConsumo, hJ: number): number =>
       c.demM3 > 0 && !c.run.bloqueiaBA ? Math.min(c.demM3, magVazao(c.run, Math.max(0, hJ - c.saidaM))) : 0;
     const rompidas = new Set<string>(); // junções com a coluna rompida (não conduzem)
+    // Carga que a água precisa vencer para ENTRAR num reservatório pelo bocal do run: a superfície ou, se o bocal estiver acima dela, o próprio bocal (#92).
+    const cargaRecebe = (ar: ArestaRede, n: string): number => {
+      const pe = idx.porId.get(n);
+      if (n !== ar.b || !pe || !isReservatorio(pe) || !ar.tapB) return cargaDe(n);
+      return Math.max(cargaDe(n), ((pe.cota ?? 0) + ar.tapB) * kL);
+    };
     const fluxoEntra = (ar: ArestaRede, hJ: number, outro: string): number => {
       if (rompidas.has(outro)) return 0;
-      const dh = cargaDe(outro) - hJ;
+      const h0 = cargaDe(outro);
+      const dh = h0 < hJ ? Math.min(0, cargaRecebe(ar, outro) - hJ) : h0 - hJ;
       const bruto = Math.sign(dh) * magVazao(ar, Math.abs(dh));
       const q = outro === ar.a ? retencao(ar, bruto) : -retencao(ar, -bruto); // + = entra na junção
       // `outro` é a ponta oposta à junção; a tomada só existe quando é o reserv. b.
@@ -451,7 +458,8 @@ export function resolverGravidadeComJuncoes(
       }
     };
     for (const ar of arestas) {
-      const dh = cargaDe(ar.a) - cargaDe(ar.b);
+      const dh0 = cargaDe(ar.a) - cargaDe(ar.b);
+      const dh = dh0 > 0 ? Math.max(0, cargaDe(ar.a) - cargaRecebe(ar, ar.b)) : dh0; // entrando em b, vence o bocal
       let q = retencao(ar, Math.sign(dh) * magVazao(ar, Math.abs(dh))); // + = a→b
       if (rompidas.has(ar.a) || rompidas.has(ar.b)) q = 0; // coluna rompida não conduz
       if (q > 0 && !podeFornecer(ar.a, 0)) q = 0; // a (junção) forneceria — n/a

@@ -2,9 +2,11 @@
  * HydroFlow — Leis de vazão (hidráulica).
  *
  * Concentra o cálculo de vazão por gravidade num único ponto, para o resto do motor (`calcularTubo`, `calcularConsumo`, rede de junções) apenas CHAMAR sem
- * repetir a escolha do modelo. Hoje há dois modelos:
+ * repetir a escolha do modelo. Os modelos:
  *  - Torricelli puro:  Q = A·√(2g·Δh)   (padrão; sem perda de carga)
- *  - Hazen-Williams:   Δh = v²/2g + hf(Q), com hf = 10,67 · L · Q^1,85 / (C^1,85 · D^4,87)  (só com atrito)
+ *  - Com atrito:       Δh = v²/2g + hf(Q), com hf por Hazen-Williams (10,67 · L · Q^1,85 / (C^1,85 · D^4,87)) ou por Darcy-Weisbach
+ *                      (f · L/D · v²/2g, f de Colebrook pela rugosidade e pelo Reynolds)
+ *  - Tubos em série:   Δh = Q²/(2g·A_min²) + Σ hf_i(Q)  (`vazaoSerieM3`, #89)
  *
  * Toda a matemática é em SI (m, m³/s, s). Nenhuma dependência de DOM/estado.
  *
