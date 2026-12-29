@@ -2,7 +2,19 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
-## [1.80.0] — Rede de junções: ponta solta, recalque e sucção
+## [1.81.0] — Rede de junções: junção de passagem, limite do passo e oráculo EPANET
+
+### Corrigido
+
+- **Rede de junções** (#111):
+  - **Junção de passagem:** uma junção com só duas ligações deixa de ser nó. Antes, uma junção no meio de um tubo reto cortava a vazão por √2, e duas por √3. Agora a pressão dela segue Bernoulli: num sifão sem atrito, o ponto alto tem a carga da saída menos a cota.
+  - **Limite do passo:** a troca entre tanques passa a ser limitada mesmo com consumo, fonte ou bomba na rede, e não deixa a origem descer abaixo do bocal.
+
+### Adicionado
+
+- **Oráculo EPANET nos testes** (#111): `epanet-js` (MIT) resolve uma bateria de redes pequenas. O HydroFlow concorda abaixo de 0,2% em todos os tubos.
+
+ — Rede de junções: ponta solta, recalque e sucção
 
 ### Corrigido
 

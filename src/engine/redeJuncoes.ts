@@ -59,6 +59,11 @@ interface ArestaRede {
   b: string;
   /** Só na aresta que termina numa ponta solta: a carga (m) da descarga à atmosfera, a cota do tubo da ponta (#110). */
   cotaSoltaM?: number;
+  /** Junções de PASSAGEM (duas ligações, #111) dentro do run, com `k` = quantos tubos do run vêm antes dela, a partir de `a`. Não são nós: a água passa sem
+   *  perder a carga de velocidade ali, e só a pressão delas é verificada (sifão). */
+  internas: { id: string; k: number }[];
+  /** Altura da tomada no lado do reservatório `a`, quando o run começa num reservatório (#111). */
+  tapA?: number;
   /** Menor seção do caminho (m²): a dos tubos ou, se for mais estreita, a da junção numa ponta — a que dá a velocidade de saída. */
   area: number;
   /** Menor seção dos TUBOS do run (m²), sem a junção — a perda por atrito é a dos tubos, com a velocidade de cada um (#102). */
@@ -176,6 +181,14 @@ export function resolverGravidadeComJuncoes(
       const d = pe && pe.tipo === 'juncao' ? (pe.props as PropsJuncao).diametro : undefined;
       return d && d > 0 ? areaTuboM2(d) : Infinity;
     };
+    // Junção de passagem: exatamente duas ligações (#111). As demais são os NÓS da rede, de carga incógnita.
+    const passante = (id: string): boolean => {
+      if (idx.porId.get(id)?.tipo !== 'juncao') return false;
+      const v = vizinhosDe(id);
+      return v.length === 2 && v[0] !== v[1];
+    };
+    const juncNos = [...juncSet].filter((j) => !passante(j));
+    const ehNo = new Set(juncNos);
     const caminhar = (de: string, primeiro: string): ArestaRede | null => {
       let prev = de;
       let cur = primeiro;
@@ -188,11 +201,20 @@ export function resolverGravidadeComJuncoes(
       let rugMax = 0;
       let bloqueiaAB = false;
       let bloqueiaBA = false;
+      const internas: { id: string; k: number }[] = [];
+      let areaInterna = Infinity;
+      // Tomada no reservatório de partida (runs que começam num reservatório, #111): a do primeiro tubo na porta que o toca.
+      const tapInicio = (): number | undefined => {
+        const r = idx.porId.get(de);
+        if (!r || !isReservatorio(r) || !tubos.length) return undefined;
+        const t = idx.porId.get(tubos[0]!) as PecaDe<'tubo'>;
+        return (idx.saida.get(de) ?? []).some((c) => c.destino === tubos[0]) ? (t.props.alturaEntrada ?? 0) : (t.props.alturaSaida ?? 0);
+      };
       const local = new Set<string>([de]);
       for (let guard = 0; guard < 1000; guard++) {
         const pe = idx.porId.get(cur);
         if (!pe) return null;
-        if (isReservatorio(pe) || pe.tipo === 'juncao') {
+        if (isReservatorio(pe) || (pe.tipo === 'juncao' && !passante(cur))) {
           // Tomada no lado do reservatório: altura do bocal do último tubo (o adjacente, = prev) na porta que toca o reservatório. Conexão
           // tubo→reservatório usa alturaSaida; reservatório→tubo usa alturaEntrada.
           let tapB: number | undefined;
@@ -204,7 +226,9 @@ export function resolverGravidadeComJuncoes(
           return {
             a: de,
             b: cur,
-            area: tubos.length ? area : areaTuboM2(1000),
+            internas,
+            tapA: tapInicio(),
+            area: Math.min(tubos.length ? area : areaTuboM2(1000), areaInterna),
             areaTubos: tubos.length ? area : areaTuboM2(1000),
             tubos,
             alinhado,
@@ -216,6 +240,18 @@ export function resolverGravidadeComJuncoes(
             bloqueiaAB,
             bloqueiaBA,
           };
+        }
+        if (pe.tipo === 'juncao') {
+          // Junção de PASSAGEM (#111): o run segue através dela, como se fosse um ponto do tubo. Antes cada trecho até ela era um run, e cada um perdia a
+          // carga de velocidade inteira — uma junção no meio de um tubo reto cortava a vazão por √2.
+          internas.push({ id: cur, k: tubos.length });
+          areaInterna = Math.min(areaInterna, areaJuncao(cur));
+          local.add(cur);
+          const seguinte = vizinhosDe(cur).find((v) => v !== prev && !local.has(v));
+          if (seguinte === undefined) return null;
+          prev = cur;
+          cur = seguinte;
+          continue;
         }
         if (!ehCandidato(pe)) return null;
         if (pe.props.boia && !(pe.props.boia.aberta ?? true)) return null; // boia fechada bloqueia o run
@@ -236,11 +272,14 @@ export function resolverGravidadeComJuncoes(
         if (next === undefined) {
           // Ponta SOLTA (#110): o tubo não tem nada além de `prev` ligado. É uma saída à atmosfera na cota do tubo — um nó de carga fixa que só recebe.
           // Antes o run era descartado e os tubos ficavam marcados como resolvidos sem fluxo: a rede não drenava por ali.
-          if (idx.porId.get(de)?.tipo === 'juncao' && vizinhosDe(cur).every((v) => v === prev)) {
+          const deTipo = idx.porId.get(de);
+          if ((deTipo?.tipo === 'juncao' || (deTipo && isReservatorio(deTipo))) && vizinhosDe(cur).every((v) => v === prev)) {
             return {
               a: de,
               b: SOLTA + cur,
-              area,
+              internas,
+              tapA: tapInicio(),
+              area: Math.min(area, areaInterna),
               areaTubos: area,
               tubos,
               alinhado,
@@ -263,17 +302,22 @@ export function resolverGravidadeComJuncoes(
 
     const arestas: ArestaRede[] = [];
     const chaves = new Set<string>();
-    for (const j of juncSet) {
-      for (const viz of vizinhosDe(j)) {
-        const ar = caminhar(j, viz);
-        if (!ar) continue;
+    const runsDe = (origens: Iterable<string>, aceita: (ar: ArestaRede, de: string) => boolean): void => {
+      for (const j of origens) {
+        for (const viz of vizinhosDe(j)) {
+          const ar = caminhar(j, viz);
+          if (!ar || !aceita(ar, j)) continue;
         const chave = ar.tubos.length ? [...ar.tubos].sort().join('|') : `direto:${[ar.a, ar.b].sort().join('-')}`;
-        if (chaves.has(chave)) continue;
-        chaves.add(chave);
-        ar.area = Math.min(ar.area, areaJuncao(ar.a), areaJuncao(ar.b));
-        arestas.push(ar);
+          if (chaves.has(chave)) continue;
+          chaves.add(chave);
+          ar.area = Math.min(ar.area, areaJuncao(ar.a), areaJuncao(ar.b));
+          arestas.push(ar);
+        }
       }
-    }
+    };
+    runsDe(juncNos, () => true);
+    // Runs que ligam dois reservatórios (ou um reservatório e uma ponta solta) só por junções de passagem: não tocam nenhum nó (#111).
+    runsDe(resSet, (ar, de) => ar.b !== de && ar.internas.length > 0 && ar.internas.every((i) => juncSet.has(i.id)) && (resSet.has(ar.b) || ar.cotaSoltaM !== undefined));
 
     // --- Carga de cada nó: reservatório fixo, junção incógnita.
     const carga = new Map<string, number>();
@@ -300,7 +344,7 @@ export function resolverGravidadeComJuncoes(
         run = caminhar(t, viz);
         if (run) break;
       }
-      if (!run || !juncSet.has(run.b)) continue; // só injetamos em JUNÇÃO
+      if (!run || !ehNo.has(run.b)) continue; // só injetamos num NÓ (junção de passagem não é nó)
       const noAtar = run.b;
       let q = 0; // m³/s, + = entra no nó
       if (isConsumo(pe)) {
@@ -385,13 +429,13 @@ export function resolverGravidadeComJuncoes(
       else consumosPorNo.set(c.no, [c]);
     }
     const arestasDe = new Map<string, ArestaRede[]>();
-    for (const j of juncSet) arestasDe.set(j, []);
+    for (const j of juncNos) arestasDe.set(j, []);
     for (const ar of arestas) {
-      if (juncSet.has(ar.a)) arestasDe.get(ar.a)!.push(ar);
-      if (juncSet.has(ar.b)) arestasDe.get(ar.b)!.push(ar);
+      if (ehNo.has(ar.a)) arestasDe.get(ar.a)!.push(ar);
+      if (ehNo.has(ar.b)) arestasDe.get(ar.b)!.push(ar);
     }
     // init junção = média das cargas conhecidas dos vizinhos.
-    for (const j of juncSet) {
+    for (const j of juncNos) {
       const hs = arestasDe
         .get(j)!
         .map((ar) => carga.get(ar.a === j ? ar.b : ar.a))
@@ -419,11 +463,13 @@ export function resolverGravidadeComJuncoes(
     // Carga que a água precisa vencer para ENTRAR num reservatório pelo bocal do run: a superfície ou, se o bocal estiver acima dela, o próprio bocal (#92).
     const cargaRecebe = (ar: ArestaRede, n: string): number => {
       const pe = idx.porId.get(n);
-      if (n !== ar.b || !pe || !isReservatorio(pe) || !ar.tapB) return cargaDe(n);
-      return Math.max(cargaDe(n), ((pe.cota ?? 0) + ar.tapB) * kL);
+      const tap = n === ar.b ? ar.tapB : n === ar.a ? ar.tapA : undefined;
+      if (!pe || !isReservatorio(pe) || !tap) return cargaDe(n);
+      return Math.max(cargaDe(n), ((pe.cota ?? 0) + tap) * kL);
     };
+    const runRompido = (ar: ArestaRede): boolean => rompidas.has(ar.a) || rompidas.has(ar.b) || ar.internas.some((i) => rompidas.has(i.id));
     const fluxoEntra = (ar: ArestaRede, hJ: number, outro: string): number => {
-      if (rompidas.has(outro)) return 0;
+      if (runRompido(ar)) return 0;
       const h0 = cargaDe(outro);
       const dh = h0 < hJ ? Math.min(0, cargaRecebe(ar, outro) - hJ) : h0 - hJ;
       const bruto = Math.sign(dh) * magVazao(ar, Math.abs(dh));
@@ -436,7 +482,7 @@ export function resolverGravidadeComJuncoes(
     const resolverCargas = (): void => {
       for (let it = 0; it < 300; it++) {
         let maxD = 0;
-        for (const j of juncSet) {
+        for (const j of juncNos) {
           if (rompidas.has(j)) continue;
           const inc = arestasDe.get(j)!;
           if (inc.length === 0) continue;
@@ -469,21 +515,54 @@ export function resolverGravidadeComJuncoes(
     // Pressão do nó (m de coluna) = carga − cota. Rompe a pior junção abaixo do limite do sifão e resolve de novo, até nenhuma passar dele.
     const cotaM = (id: string): number => (idx.porId.get(id)?.cota ?? 0) * kL;
     const pressaoM = (id: string): number => cargaDe(id) - cotaM(id);
+    // Vazão a→b de uma aresta nas cargas atuais (o mesmo cálculo da aplicação abaixo).
+    const vazaoAresta = (ar: ArestaRede): number => {
+      if (runRompido(ar)) return 0; // coluna rompida não conduz
+      const dh0 = cargaDe(ar.a) - cargaDe(ar.b);
+      const dh = dh0 > 0 ? Math.max(0, cargaDe(ar.a) - cargaRecebe(ar, ar.b)) : -Math.max(0, cargaDe(ar.b) - cargaRecebe(ar, ar.a)); // entrando, vence o bocal
+      let q = retencao(ar, Math.sign(dh) * magVazao(ar, Math.abs(dh))); // + = a→b
+      if (q > 0 && !podeFornecer(ar.a, ar.tapA ?? 0)) q = 0;
+      if (q < 0 && !podeFornecer(ar.b, ar.tapB ?? 0)) q = 0; // b abaixo da tomada não fornece
+      return q;
+    };
+    // Pressão (m) numa junção de passagem: a carga do lado de onde a água vem, menos o atrito dos tubos até ela, a carga de velocidade e a cota. Sem
+    // vazão, a coluna parada da ponta mais alta.
+    const pressaoInterna = (ar: ArestaRede, ij: { id: string; k: number }): number => {
+      const q = vazaoAresta(ar);
+      if (Math.abs(q) < 1e-15) return Math.max(cargaDe(ar.a), cargaDe(ar.b)) - cotaM(ij.id);
+      const trecho = q > 0 ? ar.tubos.slice(0, ij.k) : ar.tubos.slice(ij.k);
+      const qa = Math.abs(q);
+      const areaJ = Math.min(areaJuncao(ij.id), ...trecho.map((t) => areaTuboM2((idx.porId.get(t) as PecaDe<'tubo'>).props.diametro)), trecho.length ? Infinity : ar.area);
+      const e = cargaDe(q > 0 ? ar.a : ar.b) - (atrito && trecho.length ? hfTubosM(idx, trecho, qa, u, g, modelo, muPas) : 0);
+      return e - (qa * qa) / (2 * g * areaJ * areaJ) - cotaM(ij.id);
+    };
+    const internasTodas = arestas.flatMap((ar) => ar.internas.map((ij) => ({ ar, ij })));
     for (let rodada = 0; rodada <= juncSet.size; rodada++) {
       resolverCargas();
       let pior: string | null = null;
-      for (const j of juncSet) {
-        if (rompidas.has(j) || pressaoM(j) >= -hAtmVaporM) continue;
-        if (pior === null || pressaoM(j) < pressaoM(pior)) pior = j;
+      let piorP = -hAtmVaporM;
+      for (const j of juncNos) {
+        if (!rompidas.has(j) && pressaoM(j) < piorP) [pior, piorP] = [j, pressaoM(j)];
+      }
+      for (const { ar, ij } of internasTodas) {
+        if (rompidas.has(ij.id)) continue;
+        const p = pressaoInterna(ar, ij);
+        if (p < piorP) [pior, piorP] = [ij.id, p];
       }
       if (pior === null) break;
       rompidas.add(pior);
     }
-    for (const j of juncSet) {
+    for (const j of juncNos) {
       if (rompidas.has(j)) {
         subpressao.push(j);
         colunaRompida.push(j);
       } else if (pressaoM(j) < -1e-9) subpressao.push(j);
+    }
+    for (const { ar, ij } of internasTodas) {
+      if (rompidas.has(ij.id)) {
+        subpressao.push(ij.id);
+        colunaRompida.push(ij.id);
+      } else if (pressaoInterna(ar, ij) < -1e-9) subpressao.push(ij.id);
     }
 
     // --- Aplica: fluxo por aresta, net por reservatório, telemetria + refluxo.
@@ -496,14 +575,10 @@ export function resolverGravidadeComJuncoes(
       }
     };
     for (const ar of arestas) {
-      const dh0 = cargaDe(ar.a) - cargaDe(ar.b);
-      const dh = dh0 > 0 ? Math.max(0, cargaDe(ar.a) - cargaRecebe(ar, ar.b)) : dh0; // entrando em b, vence o bocal
-      let q = retencao(ar, Math.sign(dh) * magVazao(ar, Math.abs(dh))); // + = a→b
-      if (rompidas.has(ar.a) || rompidas.has(ar.b)) q = 0; // coluna rompida não conduz
-      if (q > 0 && !podeFornecer(ar.a, 0)) q = 0; // a (junção) forneceria — n/a
-      if (q < 0 && !podeFornecer(ar.b, ar.tapB ?? 0)) q = 0; // b abaixo da tomada não fornece
+      const q = vazaoAresta(ar);
       if (ar.cotaSoltaM !== undefined) {
         if (q > 0) demandasTerm.push({ destino: null, vol: q, no: ar.a }); // sai pela ponta solta
+        if (isReservatorio(idx.porId.get(ar.a)!)) netRes.set(ar.a, (netRes.get(ar.a) ?? 0) + q); // run direto reservatório → ponta (#111)
       } else {
         if (isReservatorio(idx.porId.get(ar.a)!)) netRes.set(ar.a, (netRes.get(ar.a) ?? 0) + q);
         if (isReservatorio(idx.porId.get(ar.b)!)) netRes.set(ar.b, (netRes.get(ar.b) ?? 0) - q);
@@ -553,32 +628,42 @@ export function resolverGravidadeComJuncoes(
     const totalO = ofertas.reduce((s, o) => s + o.vol, 0);
     const totalD = demandas.reduce((s, d) => s + d.vol, 0);
     const T = Math.max(totalO, totalD, 1e-12); // normaliza (não superaloca se O≠D)
-    // Limite do passo (#100): numa componente movida só pela gravidade (sem fonte, bomba ou consumo), as superfícies tendem a um nível comum H* (média
-    // ponderada pelas áreas dos reservatórios que trocam água). Nenhum reservatório passa de H* num passo: quem perde cede até (h − H*)·A, quem ganha
-    // recebe até (H* − h)·A, e cada fluxo leva a sua parte desses tetos. Sem isso um passo grande cruzava os níveis e o refluxo piscava, como na cadeia
-    // antes de #92. Com terminais ou bombas o equilíbrio não é esse, e os fluxos ficam sem o limite.
+    // Limite do passo (#100, #111): a troca ENTRE reservatórios tende a um nível comum H* (média ponderada pelas áreas dos que trocam água). Nenhum
+    // reservatório passa de H* num passo: quem perde cede até (h − H*)·A, quem ganha recebe até (H* − h)·A, e cada par leva a sua parte desses tetos. Quem
+    // perde também não cede a água abaixo do bocal mais baixo pelo qual a rede o toca. Fonte, bomba, consumo e ponta solta não entram no nível comum nem
+    // levam teto — o seu volume é limitado pelo esvaziamento da origem. Antes o teto só valia sem nenhum terminal, e com um consumo minúsculo na junção
+    // os níveis de dois reservatórios se cruzavam a cada passo grande.
     const tetoPorRes = new Map<string, number>();
-    if (ofertasTerm.length === 0 && ofertasBomba.length === 0 && demandasTerm.length === 0 && netRes.size > 1) {
-      const participantes = [...netRes.entries()].filter(([, n]) => Math.abs(n) > 1e-12).map(([rid]) => idx.porId.get(rid) as PecaDe<'reservatorio'>);
+    const participantes = [...netRes.entries()].filter(([, n]) => Math.abs(n) > 1e-12).map(([rid]) => idx.porId.get(rid) as PecaDe<'reservatorio'>);
+    if (participantes.length > 1) {
       const areas = participantes.map((r) => areaSecaoM2(r.props, u));
       const somaA = areas.reduce((s, a) => s + a, 0);
       if (somaA > 0) {
         const hEq = participantes.reduce((s, r, i) => s + cargaRes(r) * areas[i]!, 0) / somaA;
-        participantes.forEach((r, i) => tetoPorRes.set(r.id, Math.max(0, Math.abs(cargaRes(r) - hEq)) * areas[i]!));
+        participantes.forEach((r, i) => {
+          let teto = Math.max(0, Math.abs(cargaRes(r) - hEq)) * areas[i]!;
+          if ((netRes.get(r.id) ?? 0) > 0) {
+            const taps = arestas.flatMap((ar) => [ar.a === r.id ? (ar.tapA ?? 0) : null, ar.b === r.id ? (ar.tapB ?? 0) : null]).filter((t): t is number => t !== null);
+            const tap = taps.length ? Math.min(...taps) : 0;
+            teto = Math.min(teto, Math.max(0, (r.props.nivel ?? 0) - tap) * kL * areas[i]!);
+          }
+          tetoPorRes.set(r.id, teto);
+        });
       }
     }
+    const comTeto = (id: string | null): boolean => id !== null && tetoPorRes.has(id);
+    const somaOTeto = ofertas.filter((o) => comTeto(o.origem)).reduce((s, o) => s + o.vol, 0);
+    const somaDTeto = demandas.filter((d) => comTeto(d.destino)).reduce((s, d) => s + d.vol, 0);
     for (const o of ofertas) {
       for (const d of demandas) {
         const vazao = (o.vol * d.vol) / T;
         if (vazao <= 1e-12) continue;
-        const tO = o.origem ? tetoPorRes.get(o.origem) : undefined;
-        const tD = d.destino ? tetoPorRes.get(d.destino) : undefined;
-        if (tO === undefined || tD === undefined) {
+        if (!comTeto(o.origem) || !comTeto(d.destino)) {
           fluxos.push({ origem: o.origem, destino: d.destino, vazao });
           continue;
         }
-        // Parte deste par nos tetos: a fração da saída de `o` e da entrada de `d` que ele representa.
-        const volMaxM3 = Math.min((tO * vazao) / o.vol, (tD * vazao) / d.vol);
+        // Parte deste par nos tetos: a fração das trocas de `o` com reservatórios que vai para `d`, e a das de `d` que vem de `o`.
+        const volMaxM3 = Math.min((tetoPorRes.get(o.origem!)! * d.vol) / somaDTeto, (tetoPorRes.get(d.destino!)! * o.vol) / somaOTeto);
         fluxos.push({ origem: o.origem, destino: d.destino, vazao, volMaxM3 });
       }
     }
