@@ -2970,3 +2970,85 @@ describe('junção de passagem e limite do passo na rede', () => {
     expect(A).toBeCloseTo(1.5, 9);
   });
 });
+
+// ===========================================================================
+// Bombas dentro da rede de junções (#111)
+// ===========================================================================
+describe('bombas dentro da rede de junções', () => {
+  const juncao = (id: string): Peca => ({ id, tipo: 'juncao', x: 0, y: 0, props: {} });
+  const tanque = (id: string, nivel: number, cota = 0): Peca => res(id, { nivel, cota, largura: 1, comprimento: 1, alturaMaxima: 10 });
+  const vol = (r: ReturnType<typeof tick>): number =>
+    r.projeto.pecas.filter((x) => x.tipo === 'reservatorio').reduce((s2, x) => s2 + ((x.props as PropsReservatorio).nivel ?? 0), 0);
+  const parada = (retencao = false): Peca => bomba('P', { ligada: false, vazaoNominal: 0.01, alturaNominal: 10, alturaFechamento: 20, retencao });
+
+  // L (baixo) → S → P parada → R → [J] → h → H (alto): sem retenção a água volta pela bomba.
+  const linha = (comJuncao: boolean, retencao = false): ProjetoSimulacao => {
+    const pecas: Peca[] = [tanque('L', 1), tubo('S'), parada(retencao), tubo('R'), tubo('h'), tanque('H', 2, 10)];
+    const con = [criarConexao('L', 'S'), criarConexao('S', 'P'), criarConexao('P', 'R')];
+    if (comJuncao) {
+      pecas.push(juncao('J'));
+      con.push(criarConexao('R', 'J'), criarConexao('J', 'h'));
+    } else con.push(criarConexao('R', 'h'));
+    con.push(criarConexao('h', 'H'));
+    return projeto(pecas, con);
+  };
+
+  it('parada dentro da rede, a bomba conduz como fora dela', () => {
+    const fora = tick(linha(false)).vazoes['P']!;
+    const dentro = tick(linha(true)).vazoes['P']!;
+    expect(fora).toBeLessThan(0); // a água volta do alto para o baixo
+    expect(dentro).toBeCloseTo(fora, 12);
+  });
+
+  it('com retenção, a bomba parada na rede não deixa a água voltar', () => {
+    expect(tick(linha(true, true)).vazoes['P']).toBe(0);
+  });
+
+  it('parada numa bifurcação, a água dos dois tanques altos volta pela bomba e a massa se conserva', () => {
+    const p = projeto(
+      [tanque('L', 1), tubo('S'), parada(), tubo('R'), juncao('J'), tubo('h1'), tanque('H1', 2, 10), tubo('h2'), tanque('H2', 2, 10)],
+      [criarConexao('L', 'S'), criarConexao('S', 'P'), criarConexao('P', 'R'), criarConexao('R', 'J'), criarConexao('J', 'h1'), criarConexao('h1', 'H1'), criarConexao('J', 'h2'), criarConexao('h2', 'H2')],
+    );
+    const r = tick(p);
+    expect(r.vazoes['P']!).toBeLessThan(0);
+    expect(vol(r)).toBeCloseTo(5, 12);
+  });
+
+  it('ligada com uma saída para a rede e outra direto para um tanque, a bomba alimenta as duas', () => {
+    const p = projeto(
+      [
+        tanque('L', 1),
+        tubo('S'),
+        bomba('P', { ligada: true, vazaoNominal: 0.01, alturaNominal: 10, alturaFechamento: 20 }),
+        tubo('R'),
+        juncao('J'),
+        tubo('h1'),
+        tanque('H1', 0, 5),
+        tubo('h2'),
+        tanque('H2', 0, 5),
+        tubo('RC'),
+        tanque('C', 0, 5),
+      ],
+      [
+        criarConexao('L', 'S'),
+        criarConexao('S', 'P'),
+        criarConexao('P', 'R'),
+        criarConexao('R', 'J'),
+        criarConexao('J', 'h1'),
+        criarConexao('h1', 'H1'),
+        criarConexao('J', 'h2'),
+        criarConexao('h2', 'H2'),
+        criarConexao('P', 'RC'),
+        criarConexao('RC', 'C'),
+      ],
+    );
+    const r = tick(p);
+    expect(r.vazoes['RC']!).toBeGreaterThan(0);
+    expect(r.vazoes['R']!).toBeGreaterThan(0);
+    expect(r.vazoes['P']!).toBeCloseTo(r.vazoes['R']! + r.vazoes['RC']!, 9);
+    expect(r.refluxos).toHaveLength(0);
+    expect(vol(r)).toBeCloseTo(1, 12);
+    const nivelC = (r.projeto.pecas.find((x) => x.id === 'C')!.props as PropsReservatorio).nivel ?? 0;
+    expect(nivelC).toBeGreaterThan(0);
+  });
+});
