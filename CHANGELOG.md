@@ -2,7 +2,13 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
-## [1.79.0] — Controles da fonte e da bomba
+## [1.80.0] — Rede de junções: ponta solta, recalque e sucção
+
+### Corrigido
+
+- **Rede de junções** (#110): uma junção que alimenta um tubo de ponta solta passa a drenar por ali (a ponta é uma saída à atmosfera na cota do tubo, que só recebe); antes nada escoava. O tubo de recalque entre uma bomba e uma junção não aparece mais como refluxo. A bomba na rede respeita o bocal de sucção e a boia do caminho, como fora dela.
+
+ — Controles da fonte e da bomba
 
 ### Corrigido
 

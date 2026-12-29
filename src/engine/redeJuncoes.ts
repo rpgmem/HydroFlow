@@ -24,7 +24,7 @@ import { curvaBomba, vazaoBombaOperacao, vazaoGravidadeM3, vazaoSerieM3, COMPRIM
 import { RUGOSIDADE_PADRAO_MM } from './fisica';
 import { metrosPorComprimento } from '../domain/unidades';
 import { reservatorioVazio, type FluxoResolvido, type GrafoIndex } from './grafo';
-import { hfTubosM } from './vazaoPecas';
+import { hfTubosM, tomadaNoReservatorio } from './vazaoPecas';
 import { valorNoTempo } from '../domain/geradorVazao';
 
 /** Bomba acoplada à rede (com atrito): a vazão depende da carga do nó. */
@@ -51,9 +51,14 @@ interface ContribConsumo {
 }
 
 /** Uma aresta da rede: um "run" de tubos em série entre dois nós (junção/reserv.). */
+/** Prefixo do nó de uma ponta solta (#110): `SOLTA + id do tubo`. Não é peça do projeto; tem carga fixa (a cota do tubo) e só recebe. */
+const SOLTA = '@solta:';
+
 interface ArestaRede {
   a: string;
   b: string;
+  /** Só na aresta que termina numa ponta solta: a carga (m) da descarga à atmosfera, a cota do tubo da ponta (#110). */
+  cotaSoltaM?: number;
   /** Menor seção do caminho (m²): a dos tubos ou, se for mais estreita, a da junção numa ponta — a que dá a velocidade de saída. */
   area: number;
   /** Menor seção dos TUBOS do run (m²), sem a junção — a perda por atrito é a dos tubos, com a velocidade de cada um (#102). */
@@ -126,6 +131,7 @@ export function resolverGravidadeComJuncoes(
   // FANTASMA saindo do tanque (ex.: o "superior" já esvaziado empurrando água pela União para o "meio", ou fornecendo por uma tomada acima do próprio nível). O
   // clamp de volume não bastava: a vazão calculada (e a seta de refluxo) ficavam acesas. `tap` é a altura da tomada relativa à base (0 = fundo).
   const podeFornecer = (n: string, tap: number): boolean => {
+    if (n.startsWith(SOLTA)) return false; // a ponta solta só recebe (#110)
     const pe = idx.porId.get(n);
     if (!pe || !isReservatorio(pe)) return true; // junção sempre "fornece"
     return (pe.props.nivel ?? 0) > tap + 1e-9;
@@ -227,7 +233,28 @@ export function resolverGravidadeComJuncoes(
         rugMax = Math.max(rugMax, pe.props.rugosidade ?? RUGOSIDADE_PADRAO_MM);
         local.add(cur);
         const next = vizinhosDe(cur).find((v) => v !== prev && !local.has(v));
-        if (next === undefined) return null; // beco (ambiente) → sem aresta
+        if (next === undefined) {
+          // Ponta SOLTA (#110): o tubo não tem nada além de `prev` ligado. É uma saída à atmosfera na cota do tubo — um nó de carga fixa que só recebe.
+          // Antes o run era descartado e os tubos ficavam marcados como resolvidos sem fluxo: a rede não drenava por ali.
+          if (idx.porId.get(de)?.tipo === 'juncao' && vizinhosDe(cur).every((v) => v === prev)) {
+            return {
+              a: de,
+              b: SOLTA + cur,
+              area,
+              areaTubos: area,
+              tubos,
+              alinhado,
+              comprimentoM,
+              diamMinMM,
+              coefC,
+              rugosidadeMM: rugMax,
+              bloqueiaAB,
+              bloqueiaBA,
+              cotaSoltaM: (pe.cota ?? 0) * kL,
+            };
+          }
+          return null; // beco (ambiente) → sem aresta
+        }
         prev = cur;
         cur = next;
       }
@@ -251,6 +278,7 @@ export function resolverGravidadeComJuncoes(
     // --- Carga de cada nó: reservatório fixo, junção incógnita.
     const carga = new Map<string, number>();
     for (const rid of resSet) carga.set(rid, cargaRes(idx.porId.get(rid) as PecaDe<'reservatorio'>));
+    for (const ar of arestas) if (ar.cotaSoltaM !== undefined) carga.set(ar.b, ar.cotaSoltaM); // ponta solta: atmosfera na cota do tubo
     const cargaDe = (n: string): number => carga.get(n) ?? 0;
     const repHead = resSet.size ? Math.max(...[...resSet].map(cargaDe)) : 0; // p/ o lift da bomba
 
@@ -300,8 +328,10 @@ export function resolverGravidadeComJuncoes(
         continue;
       } else if (isBomba(pe)) {
         if (pe.props.ligada) {
-          const suc = idx.resolverReservatorio(pe.id, 'up', true);
-          if (suc && reservatorioVazio(suc)) {
+          // Sucção como a da bomba fora da rede (#110): respeita registro e boia do caminho, e fica a seco com o nível no bocal de sucção.
+          const cs = idx.resolverFluxo(pe.id, 'up');
+          const suc = cs.aberto ? cs.res : null;
+          if (suc && (reservatorioVazio(suc) || (suc.props.nivel ?? 0) <= tomadaNoReservatorio(idx, cs.tubos, suc.id) + 1e-9)) {
             bombasASeco.push(pe.id);
           } else if (suc) {
             const curva = curvaBomba(pe.props);
@@ -329,7 +359,7 @@ export function resolverGravidadeComJuncoes(
       driversResolvidos.add(pe.id);
     }
 
-    if (resSet.size === 0 && injecao.size === 0 && contribBombas.length === 0 && contribConsumos.length === 0) continue; // nada a mover
+    if (resSet.size === 0 && !arestas.some((ar) => ar.cotaSoltaM !== undefined) && injecao.size === 0 && contribBombas.length === 0 && contribConsumos.length === 0) continue; // nada a mover
     if (arestas.length === 0) continue;
 
     // Bombas acopladas por nó + a vazão da bomba dada a carga do nó `hJ`: ponto de operação (curva ∩ sistema) com a estática = hJ − carga da sucção e o atrito
@@ -472,8 +502,12 @@ export function resolverGravidadeComJuncoes(
       if (rompidas.has(ar.a) || rompidas.has(ar.b)) q = 0; // coluna rompida não conduz
       if (q > 0 && !podeFornecer(ar.a, 0)) q = 0; // a (junção) forneceria — n/a
       if (q < 0 && !podeFornecer(ar.b, ar.tapB ?? 0)) q = 0; // b abaixo da tomada não fornece
-      if (isReservatorio(idx.porId.get(ar.a)!)) netRes.set(ar.a, (netRes.get(ar.a) ?? 0) + q);
-      if (isReservatorio(idx.porId.get(ar.b)!)) netRes.set(ar.b, (netRes.get(ar.b) ?? 0) - q);
+      if (ar.cotaSoltaM !== undefined) {
+        if (q > 0) demandasTerm.push({ destino: null, vol: q, no: ar.a }); // sai pela ponta solta
+      } else {
+        if (isReservatorio(idx.porId.get(ar.a)!)) netRes.set(ar.a, (netRes.get(ar.a) ?? 0) + q);
+        if (isReservatorio(idx.porId.get(ar.b)!)) netRes.set(ar.b, (netRes.get(ar.b) ?? 0) - q);
+      }
       anotar(ar, q);
     }
     // Telemetria dos runs de terminais. O run vai do terminal (a) ao nó (b), e `q` é o fluxo FAVOR DO NÓ — ou seja, exatamente o sentido a→b. Então `anotar`
@@ -501,7 +535,7 @@ export function resolverGravidadeComJuncoes(
           vazoes[tb] = q;
           resolvidos.add(tb);
         }
-        anotar(b.run, -q); // run bomba→nó: q entra no nó, contra a→b (terminal→nó)
+        anotar(b.run, q); // run bomba→nó: q entra no nó, no sentido a→b (#110; com -q o recalque aparecia como refluxo)
       }
     }
 

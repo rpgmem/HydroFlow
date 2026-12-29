@@ -2837,3 +2837,54 @@ describe('controles da fonte e da bomba', () => {
     expect(ligada).toBeCloseTo(parada, 12);
   });
 });
+
+// ===========================================================================
+// Rede de junções: ponta solta, sinal do recalque, tomada de sucção (#110)
+// ===========================================================================
+describe('rede de junções: casos pontuais', () => {
+  const juncao = (id: string): Peca => ({ id, tipo: 'juncao', x: 0, y: 0, props: {} });
+  const tanque = (id: string, nivel: number, cota = 0): Peca => res(id, { nivel, cota, largura: 1, comprimento: 1, alturaMaxima: 10 });
+
+  it('uma junção que alimenta uma ponta solta drena o reservatório', () => {
+    const r = tick(projeto([tanque('A', 2), tubo('t1'), juncao('J'), tubo('t2')], [criarConexao('A', 't1'), criarConexao('t1', 'J'), criarConexao('J', 't2')]));
+    const q = r.vazoes['t2'] ?? 0;
+    expect(q).toBeGreaterThan(0.01);
+    expect(r.vazoes['t1']).toBeCloseTo(q, 12); // o que entra na junção sai pela ponta
+    const nivel = (r.projeto.pecas.find((x) => x.id === 'A')!.props as PropsReservatorio).nivel ?? 0;
+    expect(nivel).toBeCloseTo(2 - q * 0.1, 9); // a água sai do sistema (dt 0,1, 1 m²)
+  });
+
+  it('a ponta solta não fornece: com a junção acima do tanque, nada sobe', () => {
+    const r = tick(projeto([tanque('A', 0.5), tubo('t1'), juncao('J'), { ...tubo('t2'), cota: 5 }], [criarConexao('A', 't1'), criarConexao('t1', 'J'), criarConexao('J', 't2')]));
+    expect(r.vazoes['t2'] ?? 0).toBe(0);
+  });
+
+  const comBomba = (nivel: number, alturaEntrada = 0) =>
+    projeto(
+      [
+        tanque('L', nivel),
+        tubo('S', { alturaEntrada }),
+        bomba('P', { ligada: true, vazaoNominal: 0.01, alturaNominal: 10 }),
+        tubo('R'),
+        juncao('J'),
+        tubo('h1'),
+        tanque('H1', 0, 1),
+        tubo('h2'),
+        tanque('H2', 0, 1),
+      ],
+      [criarConexao('L', 'S'), criarConexao('S', 'P'), criarConexao('P', 'R'), criarConexao('R', 'J'), criarConexao('J', 'h1'), criarConexao('h1', 'H1'), criarConexao('J', 'h2'), criarConexao('h2', 'H2')],
+    );
+
+  it('o recalque da bomba até a junção sai no sentido da seta, sem refluxo', () => {
+    const r = tick(comBomba(1));
+    expect(r.vazoes['R']).toBeGreaterThan(0);
+    expect(r.vazoes['R']).toBeCloseTo(r.vazoes['P'] ?? 0, 12);
+    expect(r.refluxos).not.toContain('R');
+  });
+
+  it('a bomba na rede fica a seco com o nível abaixo do bocal de sucção', () => {
+    const r = tick(comBomba(0.5, 1));
+    expect(r.vazoes['P'] ?? 0).toBe(0);
+    expect(r.bombasASeco).toContain('P');
+  });
+});
