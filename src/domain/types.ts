@@ -157,9 +157,9 @@ export interface PropsBomba {
   /** Curva simplificada (explícita): vazao = vazaoNominal - k·Δh. */
   curva?: { k: number };
   /**
-   * Altura nominal de recalque (m) — a "plaquinha" da bomba. Quando informada, a curva é DERIVADA automaticamente: a bomba entrega `vazaoNominal` a 0 m e zera
-   * nesta altura (Q = vazaoNominal·(1 − Δh/alturaNominal)). Assim, entre dois reservatórios, a altura real da instalação reduz a vazão sozinha. Tem
-   * precedência sobre `curva`. Ausente = bomba ideal (ignora a altura).
+   * Altura nominal de recalque (m) — a "plaquinha" da bomba. Quando informada, a curva é DERIVADA automaticamente: com `alturaFechamento`, a reta passa por
+   * `vazaoNominal` nesta altura e zera no fechamento; sem ela, entrega `vazaoNominal` a 0 m e zera nesta altura (ver `curvaBomba`). Assim, entre dois
+   * reservatórios, a altura real da instalação reduz a vazão sozinha. Tem precedência sobre `curva`. Ausente = bomba ideal (ignora a altura).
    */
   alturaNominal?: number;
   /**

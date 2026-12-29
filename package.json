@@ -1,6 +1,6 @@
 {
   "name": "hydroflow",
-  "version": "1.78.0",
+  "version": "1.79.0",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "description": "Simulador visual de reservatórios, tubos e bombas — física hidráulica simplificada (Torricelli + continuidade de volume).",

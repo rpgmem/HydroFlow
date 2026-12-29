@@ -23,7 +23,6 @@ import {
 } from './hidraulica';
 import { RUGOSIDADE_PADRAO_MM, pressaoHidrostaticaKPa, colunaPressaoM } from './fisica';
 import { metrosPorComprimento } from '../domain/unidades';
-import { boiaAberta } from './arbitragem';
 import { valorNoTempo } from '../domain/geradorVazao';
 import { cargaM, reservatorioVazio, type FluxoResolvido, type GrafoIndex } from './grafo';
 
@@ -515,12 +514,8 @@ export function calcularFonte(
         ? (c.vazaoAlocada ?? 0)
         : (c.vazaoAlocada ?? vazaoFonte);
 
-    // Boia da própria fonte: fecha quando o destino está cheio.
-    let qUser = qAlvo;
-    if (fonte.props.boia) {
-      const aberta = boiaAberta(fonte.props.boia, down.props.nivel ?? 0, true);
-      if (!aberta) qUser = 0;
-    }
+    // Boia da própria fonte: o estado (com a faixa entre mínimo e máximo) é calculado no passo 2b do tick (#109).
+    const qUser = fonte.props.boia && !(fonte.props.boia.aberta ?? true) ? 0 : qAlvo;
     const q = vazaoParaM3(Math.max(0, qUser), u);
     if (q > 0) {
       fluxos.push({ origem: null, destino: down.id, vazao: q });
