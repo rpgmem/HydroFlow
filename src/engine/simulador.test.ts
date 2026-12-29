@@ -1970,7 +1970,8 @@ describe('junção acima da linha piezométrica', () => {
   const juncao = (id: string, cota: number): Peca => ({ id, tipo: 'juncao', x: 0, y: 0, cota, props: {} });
   const nivelDe = (r: ReturnType<typeof tick>, id: string): number =>
     (r.projeto.pecas.find((x) => x.id === id)!.props as PropsReservatorio).nivel ?? 0;
-  // Sifão: R_sup (carga 15 m) desce por J até R_baixo (carga 1 m), tubos iguais — a carga de J fica no meio, ~8 m.
+  // Sifão sem atrito: R_sup (carga 15 m) desce por J até R_baixo (carga 1 m). J é de passagem (#111): a água chega nela com toda a carga de velocidade da
+  // descida (14 m), e a pressão em J é a de Bernoulli, 15 − 14 − cota = 1 − cota.
   const sifao = (cotaJ: number): ProjetoSimulacao =>
     projeto(
       [res('R_sup', { cota: 10, nivel: 5 }), res('R_baixo', { cota: 0, nivel: 1 }), juncao('J', cotaJ), tubo('t_sup'), tubo('t_baixo')],
@@ -1978,22 +1979,22 @@ describe('junção acima da linha piezométrica', () => {
     );
 
   it('abaixo da linha piezométrica não avisa nada', () => {
-    const r = tick(sifao(2));
+    const r = tick(sifao(0));
     expect(r.subpressao).toHaveLength(0);
     expect(r.colunaRompida).toHaveLength(0);
     expect(r.vazoes['t_baixo']).toBeGreaterThan(0);
   });
 
   it('a cota não muda a vazão enquanto a coluna se sustenta (sifão escorvado)', () => {
-    const baixo = tick(sifao(2));
-    const alto = tick(sifao(12)); // ~4 m acima da carga de J: subpressão, mas dentro do limite
+    const baixo = tick(sifao(0));
+    const alto = tick(sifao(8)); // pressão −7 m: subpressão, mas dentro do limite
     expect(alto.subpressao).toEqual(['J']);
     expect(alto.colunaRompida).toHaveLength(0);
     expect(alto.vazoes['t_baixo']).toBeCloseTo(baixo.vazoes['t_baixo']!, 9);
   });
 
   it('além da coluna que a atmosfera sustenta (~10 m) a coluna rompe e o sifão para', () => {
-    const r = tick(sifao(25)); // ~17 m acima da carga de J
+    const r = tick(sifao(25)); // pressão −24 m
     expect(r.subpressao).toEqual(['J']);
     expect(r.colunaRompida).toEqual(['J']);
     expect(Math.abs(r.vazoes['t_sup'] ?? 0)).toBe(0);
@@ -2004,8 +2005,8 @@ describe('junção acima da linha piezométrica', () => {
 
   it('o limite segue a temperatura: água mais quente sustenta uma coluna menor', () => {
     // A 20 °C a coluna sustentada passa de 10 m; a 90 °C a pressão de vapor (~70 kPa) a reduz para ~3 m.
-    const frio = sifao(14); // ~6 m acima da carga de J
-    const quente = sifao(14);
+    const frio = sifao(5); // pressão −4 m
+    const quente = sifao(5);
     quente.configuracaoSimulacao = { ...quente.configuracaoSimulacao, temperaturaC: 90 };
     expect(tick(frio).colunaRompida).toHaveLength(0);
     expect(tick(quente).colunaRompida).toEqual(['J']);
@@ -2076,8 +2077,8 @@ describe('terminais na junção respeitam o tubo, a cota, a boia e a divisão', 
 
   it('o consumo recebe o que os tubos levam, não a demanda pedida', () => {
     const r = tick(linha(consumoEm(0, 0.1)));
-    // Dois orifícios iguais em série dividem a carga de 1 m: Q = A·√(2g·0,5).
-    const esperado = areaTuboM2(10) * Math.sqrt(2 * 9.81 * 0.5);
+    // A junção é de passagem (#111): a linha toda é um tubo só, e a carga de velocidade se perde uma vez, na saída: Q = A·√(2g·1).
+    const esperado = areaTuboM2(10) * Math.sqrt(2 * 9.81 * 1);
     expect(r.vazoes['C']).toBeCloseTo(esperado, 7);
     expect(r.vazoes['t2']).toBeCloseTo(esperado, 7);
     expect((1 - nivelDe(r, 'R')) * 100).toBeCloseTo(esperado * r.projeto.configuracaoSimulacao.dt, 9); // massa
@@ -2886,5 +2887,86 @@ describe('rede de junções: casos pontuais', () => {
     const r = tick(comBomba(0.5, 1));
     expect(r.vazoes['P'] ?? 0).toBe(0);
     expect(r.bombasASeco).toContain('P');
+  });
+});
+
+// ===========================================================================
+// Junção de passagem e limite do passo com terminais (#111)
+// ===========================================================================
+describe('junção de passagem e limite do passo na rede', () => {
+  const juncao = (id: string): Peca => ({ id, tipo: 'juncao', x: 0, y: 0, props: {} });
+  const tanque = (id: string, nivel: number, cota = 0): Peca => res(id, { nivel, cota, largura: 1, comprimento: 1, alturaMaxima: 10 });
+  const nivel = (r: ReturnType<typeof tick>, id: string): number => (r.projeto.pecas.find((x) => x.id === id)!.props as PropsReservatorio).nivel ?? 0;
+  const config = (p: ProjetoSimulacao, extra: Partial<ProjetoSimulacao['configuracaoSimulacao']>): ProjetoSimulacao => {
+    p.configuracaoSimulacao = { ...p.configuracaoSimulacao, ...extra };
+    return p;
+  };
+  // A (carga 12) → n trechos de 50 m em série → B, com n − 1 junções de passagem entre eles.
+  const linha = (n: number, juncoes: boolean): ProjetoSimulacao => {
+    const pecas: Peca[] = [tanque('A', 2, 10), tanque('B', 0)];
+    const con = [];
+    let prev = 'A';
+    for (let i = 0; i < n; i++) {
+      pecas.push(tubo(`t${i}`, { comprimento: 50 }));
+      con.push(criarConexao(prev, `t${i}`));
+      prev = `t${i}`;
+      if (juncoes && i < n - 1) {
+        pecas.push(juncao(`J${i}`));
+        con.push(criarConexao(prev, `J${i}`));
+        prev = `J${i}`;
+      }
+    }
+    con.push(criarConexao(prev, 'B'));
+    return projeto(pecas, con);
+  };
+
+  for (const atrito of [false, true]) {
+    it(`junções de passagem não mudam a vazão de um tubo reto (atrito ${atrito ? 'ligado' : 'desligado'})`, () => {
+      for (const n of [2, 3]) {
+        const sem = tick(config(linha(n, false), { atrito })).vazoes['t0']!;
+        const com = tick(config(linha(n, true), { atrito })).vazoes['t0']!;
+        expect(sem).toBeGreaterThan(0);
+        expect(com).toBeCloseTo(sem, 12);
+      }
+    });
+  }
+
+  it('com um consumo na junção, dois tanques não cruzam os níveis num passo grande', () => {
+    const p = projeto(
+      [
+        tanque('A', 1),
+        tanque('B', 1.2),
+        juncao('J'),
+        tubo('a', { diametro: 200 }),
+        tubo('b', { diametro: 200 }),
+        tubo('c'),
+        consumo('C', { gerador: { perfil: 'fixo', vazao: 1e-4 }, aberto: true }),
+      ],
+      [criarConexao('A', 'a'), criarConexao('a', 'J'), criarConexao('B', 'b'), criarConexao('b', 'J'), criarConexao('J', 'c'), criarConexao('c', 'C')],
+    );
+    let q = config(p, { dt: 5 });
+    let dif = nivel(tick(q), 'B') - nivel(tick(q), 'A');
+    for (let i = 0; i < 20; i++) {
+      const r = tick(q, i);
+      const d = nivel(r, 'B') - nivel(r, 'A');
+      // B não cruza A além do que o consumo leva num passo (1e-4 m³/s × 5 s em 1 m²); antes cruzava por 0,24 m e alternava a cada passo.
+      expect(d).toBeGreaterThanOrEqual(-5e-4 - 1e-9);
+      expect(Math.abs(d)).toBeLessThanOrEqual(Math.abs(dif) + 5e-4 + 1e-9); // e a diferença não volta a crescer
+      dif = d;
+      q = r.projeto;
+    }
+  });
+
+  it('o limite da rede respeita o bocal da origem', () => {
+    let p = config(
+      projeto(
+        [tanque('A', 2), tubo('a', { alturaEntrada: 1.5 }), juncao('J'), tubo('b'), tanque('B', 0), tubo('c'), tanque('C', 0)],
+        [criarConexao('A', 'a'), criarConexao('a', 'J'), criarConexao('J', 'b'), criarConexao('b', 'B'), criarConexao('J', 'c'), criarConexao('c', 'C')],
+      ),
+      { dt: 100 },
+    );
+    for (let i = 0; i < 3; i++) p = tick(p, i).projeto;
+    const A = (p.pecas.find((x) => x.id === 'A')!.props as PropsReservatorio).nivel ?? 0;
+    expect(A).toBeCloseTo(1.5, 9);
   });
 });
