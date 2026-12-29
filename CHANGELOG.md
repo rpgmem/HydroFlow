@@ -2,7 +2,15 @@
 
 Todas as mudanças relevantes deste projeto são documentadas aqui. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e o versionamento é [SemVer](https://semver.org/lang/pt-BR/). As primeiras versões (0.x–1.0) espelham as especificações técnicas; as seguintes acompanham a evolução incremental por funcionalidade.
 
-## [1.81.0] — Rede de junções: junção de passagem, limite do passo e oráculo EPANET
+## [1.82.0] — Bombas dentro da rede de junções
+
+### Corrigido
+
+- **Bombas na rede de junções** (#111):
+  - **Bomba parada:** passa a conduzir dentro da rede como fora dela. Ela é um ponto do trecho, com a resistência da passagem e a retenção, se houver; antes, era uma parede.
+  - **Bomba ligada com várias saídas, alguma entrando na rede:** o recalque vira um nó com uma curva só. Antes, a saída que entrava na rede levava a curva inteira e as outras saídas não recebiam nada.
+
+ — Rede de junções: junção de passagem, limite do passo e oráculo EPANET
 
 ### Corrigido
 

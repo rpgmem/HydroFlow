@@ -38,7 +38,8 @@ interface ContribBomba {
   maxM3: number;
   tubosSuc: string[];
   peId: string;
-  run: ArestaRede;
+  /** O run do recalque até o nó; ausente quando a própria bomba é o nó (várias saídas, #111). */
+  run?: ArestaRede;
 }
 
 /** Consumo ligado à rede: retira `min(demanda, capacidade do run sobre a carga acima da saída)` — a saída está à pressão atmosférica na `cota` do consumo. */
@@ -64,6 +65,8 @@ interface ArestaRede {
   internas: { id: string; k: number }[];
   /** Altura da tomada no lado do reservatório `a`, quando o run começa num reservatório (#111). */
   tapA?: number;
+  /** Bombas PARADAS atravessadas pelo run (#111): a passagem perde `Q/k` metros (k da curva; 0 = sem perda), e `alinhado` diz se a→b segue a seta. */
+  bombas: { id: string; alinhado: boolean; kM3: number }[];
   /** Menor seção do caminho (m²): a dos tubos ou, se for mais estreita, a da junção numa ponta — a que dá a velocidade de saída. */
   area: number;
   /** Menor seção dos TUBOS do run (m²), sem a junção — a perda por atrito é a dos tubos, com a velocidade de cada um (#102). */
@@ -123,8 +126,22 @@ export function resolverGravidadeComJuncoes(
     vazoes[p.id] === undefined &&
     !p.props.ladrao &&
     !(p.props.registro !== undefined && !p.props.registro.aberto);
+  // Sucção de uma bomba utilizável: caminho aberto até um reservatório com água acima do bocal.
+  const succao = (b: PecaDe<'bomba'>): { res: PecaDe<'reservatorio'>; tubos: string[] } | null => {
+    const cs = idx.resolverFluxo(b.id, 'up');
+    if (!cs.aberto || !cs.res) return null;
+    if (reservatorioVazio(cs.res) || (cs.res.props.nivel ?? 0) <= tomadaNoReservatorio(idx, cs.tubos, cs.res.id) + 1e-9) return null;
+    return { res: cs.res, tubos: cs.tubos };
+  };
+  // Bomba PARADA com uma entrada e uma saída (#111): conduz por gravidade como um ponto do run, com a resistência da passagem (#91).
+  const bombaParada = (p: Peca | undefined): p is PecaDe<'bomba'> =>
+    !!p && isBomba(p) && !p.props.ligada && vazoes[p.id] === undefined && (idx.entrada.get(p.id)?.length ?? 0) === 1 && (idx.saida.get(p.id)?.length ?? 0) === 1;
+  // Bomba LIGADA com várias saídas (#111): o recalque vira um NÓ da rede (um barrilete), com uma curva só, e cada saída é um run dele. Antes ela era um
+  // terminal com a curva inteira na saída que entrava na rede, e as outras saídas não recebiam nada.
+  const bombaNo = (p: Peca | undefined): p is PecaDe<'bomba'> =>
+    !!p && isBomba(p) && !!p.props.ligada && vazoes[p.id] === undefined && (idx.saida.get(p.id)?.length ?? 0) > 1 && succao(p) !== null;
   const ehTerminal = (p: Peca | undefined): boolean =>
-    !!p && (isConsumo(p) || isFonte(p) || isBomba(p)) && vazoes[p.id] === undefined;
+    !!p && (isConsumo(p) || isFonte(p) || isBomba(p)) && vazoes[p.id] === undefined && !bombaParada(p) && !bombaNo(p);
   const juncoes = [...idx.porId.values()].filter((p) => p.tipo === 'juncao');
   const cargaRes = (r: PecaDe<'reservatorio'>): number => ((r.cota ?? 0) + (r.props.nivel ?? 0)) * kL;
   const vizinhosDe = (id: string): string[] => [
@@ -152,6 +169,7 @@ export function resolverGravidadeComJuncoes(
     const tuboSet = new Set<string>();
     const resSet = new Set<string>();
     const terminais = new Set<string>();
+    const bombasNo = new Set<string>();
     const fila = [j0.id];
     const vis = new Set([j0.id]);
     while (fila.length) {
@@ -161,14 +179,22 @@ export function resolverGravidadeComJuncoes(
         juncSet.add(id);
         compVisitada.add(id);
       } else if (isTubo(pe)) tuboSet.add(id);
-      for (const v of vizinhosDe(id)) {
+      else if (bombaNo(pe)) bombasNo.add(id);
+      // Do nó de recalque só se segue para as saídas: a sucção não é parte da rede.
+      const vizinhos = bombaNo(pe) ? (idx.saida.get(id) ?? []).map((c) => c.destino) : vizinhosDe(id);
+      for (const v of vizinhos) {
         const vp = idx.porId.get(v);
         if (!vp) continue;
         if (isReservatorio(vp)) {
           resSet.add(v);
+        } else if (bombaNo(vp)) {
+          if (!vis.has(v)) {
+            vis.add(v);
+            fila.push(v);
+          }
         } else if (ehTerminal(vp)) {
           terminais.add(v);
-        } else if ((vp.tipo === 'juncao' || ehCandidato(vp)) && !vis.has(v)) {
+        } else if ((vp.tipo === 'juncao' || ehCandidato(vp) || bombaParada(vp)) && !vis.has(v)) {
           vis.add(v);
           fila.push(v);
         }
@@ -188,7 +214,9 @@ export function resolverGravidadeComJuncoes(
       return v.length === 2 && v[0] !== v[1];
     };
     const juncNos = [...juncSet].filter((j) => !passante(j));
-    const ehNo = new Set(juncNos);
+    // Nós de carga incógnita: as junções que não são de passagem e os recalques das bombas com várias saídas.
+    const nos = [...juncNos, ...bombasNo];
+    const ehNo = new Set(nos);
     const caminhar = (de: string, primeiro: string): ArestaRede | null => {
       let prev = de;
       let cur = primeiro;
@@ -202,6 +230,7 @@ export function resolverGravidadeComJuncoes(
       let bloqueiaAB = false;
       let bloqueiaBA = false;
       const internas: { id: string; k: number }[] = [];
+      const bombas: { id: string; alinhado: boolean; kM3: number }[] = [];
       let areaInterna = Infinity;
       // Tomada no reservatório de partida (runs que começam num reservatório, #111): a do primeiro tubo na porta que o toca.
       const tapInicio = (): number | undefined => {
@@ -214,7 +243,7 @@ export function resolverGravidadeComJuncoes(
       for (let guard = 0; guard < 1000; guard++) {
         const pe = idx.porId.get(cur);
         if (!pe) return null;
-        if (isReservatorio(pe) || (pe.tipo === 'juncao' && !passante(cur))) {
+        if (isReservatorio(pe) || (pe.tipo === 'juncao' && !passante(cur)) || bombasNo.has(cur)) {
           // Tomada no lado do reservatório: altura do bocal do último tubo (o adjacente, = prev) na porta que toca o reservatório. Conexão
           // tubo→reservatório usa alturaSaida; reservatório→tubo usa alturaEntrada.
           let tapB: number | undefined;
@@ -227,6 +256,7 @@ export function resolverGravidadeComJuncoes(
             a: de,
             b: cur,
             internas,
+            bombas,
             tapA: tapInicio(),
             area: Math.min(tubos.length ? area : areaTuboM2(1000), areaInterna),
             areaTubos: tubos.length ? area : areaTuboM2(1000),
@@ -246,6 +276,21 @@ export function resolverGravidadeComJuncoes(
           // carga de velocidade inteira — uma junção no meio de um tubo reto cortava a vazão por √2.
           internas.push({ id: cur, k: tubos.length });
           areaInterna = Math.min(areaInterna, areaJuncao(cur));
+          local.add(cur);
+          const seguinte = vizinhosDe(cur).find((v) => v !== prev && !local.has(v));
+          if (seguinte === undefined) return null;
+          prev = cur;
+          cur = seguinte;
+          continue;
+        }
+        if (bombaParada(pe)) {
+          // Passagem pela bomba parada (#91, #111): segue para o outro lado; a retenção bloqueia o sentido contra a seta da bomba.
+          const alinhadaB = (idx.entrada.get(cur) ?? []).some((c) => c.origem === prev);
+          bombas.push({ id: cur, alinhado: alinhadaB, kM3: vazaoParaM3(curvaBomba(pe.props).k, u) });
+          if (pe.props.retencao) {
+            if (alinhadaB) bloqueiaBA = true;
+            else bloqueiaAB = true;
+          }
           local.add(cur);
           const seguinte = vizinhosDe(cur).find((v) => v !== prev && !local.has(v));
           if (seguinte === undefined) return null;
@@ -278,6 +323,7 @@ export function resolverGravidadeComJuncoes(
               a: de,
               b: SOLTA + cur,
               internas,
+              bombas,
               tapA: tapInicio(),
               area: Math.min(area, areaInterna),
               areaTubos: area,
@@ -304,7 +350,8 @@ export function resolverGravidadeComJuncoes(
     const chaves = new Set<string>();
     const runsDe = (origens: Iterable<string>, aceita: (ar: ArestaRede, de: string) => boolean): void => {
       for (const j of origens) {
-        for (const viz of vizinhosDe(j)) {
+        // Do recalque-nó, só as saídas: a sucção não é um run (#111).
+        for (const viz of bombasNo.has(j) ? (idx.saida.get(j) ?? []).map((c) => c.destino) : vizinhosDe(j)) {
           const ar = caminhar(j, viz);
           if (!ar || !aceita(ar, j)) continue;
         const chave = ar.tubos.length ? [...ar.tubos].sort().join('|') : `direto:${[ar.a, ar.b].sort().join('-')}`;
@@ -315,7 +362,7 @@ export function resolverGravidadeComJuncoes(
         }
       }
     };
-    runsDe(juncNos, () => true);
+    runsDe(nos, () => true);
     // Runs que ligam dois reservatórios (ou um reservatório e uma ponta solta) só por junções de passagem: não tocam nenhum nó (#111).
     runsDe(resSet, (ar, de) => ar.b !== de && ar.internas.length > 0 && ar.internas.every((i) => juncSet.has(i.id)) && (resSet.has(ar.b) || ar.cotaSoltaM !== undefined));
 
@@ -403,6 +450,26 @@ export function resolverGravidadeComJuncoes(
       driversResolvidos.add(pe.id);
     }
 
+    // Recalque-nó (#111): a bomba injeta no próprio nó pela curva, com o atrito da sucção; cada saída é um run.
+    for (const id of bombasNo) {
+      const pe = idx.porId.get(id) as PecaDe<'bomba'>;
+      const suc = succao(pe)!;
+      const curva = curvaBomba(pe.props);
+      contribBombas.push({
+        no: id,
+        sucId: suc.res.id,
+        sucHeadM: cargaRes(suc.res),
+        baseM3: vazaoParaM3(curva.base, u),
+        kEffM3: vazaoParaM3(curva.k, u),
+        maxM3: pe.props.vazaoMaxima !== undefined ? vazaoParaM3(pe.props.vazaoMaxima, u) : Infinity,
+        tubosSuc: suc.tubos,
+        peId: id,
+      });
+      driversResolvidos.add(id);
+    }
+    // Bombas paradas atravessadas: a vazão delas vem do run (o laço dos elementos ativos não as recalcula).
+    for (const ar of arestas) for (const b of ar.bombas) driversResolvidos.add(b.id);
+
     if (resSet.size === 0 && !arestas.some((ar) => ar.cotaSoltaM !== undefined) && injecao.size === 0 && contribBombas.length === 0 && contribConsumos.length === 0) continue; // nada a mover
     if (arestas.length === 0) continue;
 
@@ -415,10 +482,10 @@ export function resolverGravidadeComJuncoes(
       else bombasPorNo.set(b.no, [b]);
     }
     const qBomba = (b: ContribBomba, hJ: number): number =>
-      b.run.bloqueiaAB ? 0 : Math.min(b.maxM3, Math.max(
+      b.run?.bloqueiaAB ? 0 : Math.min(b.maxM3, Math.max(
         0,
         vazaoBombaOperacao(b.baseM3, b.kEffM3, hJ - b.sucHeadM, (x) =>
-          atrito ? hfTubosM(idx, [...b.tubosSuc, ...b.run.tubos], x, u, g, modelo, muPas) : 0,
+          atrito ? hfTubosM(idx, [...b.tubosSuc, ...(b.run?.tubos ?? [])], x, u, g, modelo, muPas) : 0,
         ),
       ));
 
@@ -429,13 +496,13 @@ export function resolverGravidadeComJuncoes(
       else consumosPorNo.set(c.no, [c]);
     }
     const arestasDe = new Map<string, ArestaRede[]>();
-    for (const j of juncNos) arestasDe.set(j, []);
+    for (const j of nos) arestasDe.set(j, []);
     for (const ar of arestas) {
       if (ehNo.has(ar.a)) arestasDe.get(ar.a)!.push(ar);
       if (ehNo.has(ar.b)) arestasDe.get(ar.b)!.push(ar);
     }
     // init junção = média das cargas conhecidas dos vizinhos.
-    for (const j of juncNos) {
+    for (const j of nos) {
       const hs = arestasDe
         .get(j)!
         .map((ar) => carga.get(ar.a === j ? ar.b : ar.a))
@@ -447,13 +514,22 @@ export function resolverGravidadeComJuncoes(
     // tubos é um orifício: dá a velocidade de saída, mas o atrito continua sendo o de cada tubo, com a velocidade e o diâmetro dele (#102). Antes a lei do
     // tubo recebia a área da junção com o diâmetro do tubo, e o atrito saía com a velocidade de um e o diâmetro do outro.
     const magVazao = (ar: ArestaRede, absDh: number): number =>
-      atrito && (ar.tubos.length > 1 || ar.area < ar.areaTubos)
+      ar.bombas.length > 0
+        ? magComBombas(ar, absDh)
+        : atrito && (ar.tubos.length > 1 || ar.area < ar.areaTubos)
         ? vazaoSerieM3(ar.area, absDh, g, (q) => hfTubosM(idx, ar.tubos, q, u, g, modelo, muPas))
         : vazaoGravidadeM3(atrito, ar.area, ar.diamMinMM, ar.comprimentoM, ar.coefC, absDh, g, {
             modelo,
             rugosidadeMM: ar.rugosidadeMM,
             muPas,
           });
+    // Run com bombas paradas (#111): a lei em série do run, mais a perda de cada passagem (Q/k). Sem tubo, não há seção para a lei de vazão (como em #91).
+    function magComBombas(ar: ArestaRede, absDh: number): number {
+      if (ar.tubos.length === 0) return 0;
+      const perdaBombas = (q: number): number => ar.bombas.reduce((s, b) => s + (b.kM3 > 0 ? q / b.kM3 : 0), 0);
+      const temPerda = atrito || ar.bombas.some((b) => b.kM3 > 0);
+      return vazaoSerieM3(ar.area, absDh, g, temPerda ? (q) => perdaBombas(q) + (atrito ? hfTubosM(idx, ar.tubos, q, u, g, modelo, muPas) : 0) : undefined);
+    }
     // Vazão a→b permitida pelas retenções do run.
     const retencao = (ar: ArestaRede, qAB: number): number => ((qAB > 0 && ar.bloqueiaAB) || (qAB < 0 && ar.bloqueiaBA) ? 0 : qAB);
     // Retirada do consumo com o nó na carga `hJ`: a demanda, limitada pelo que o run entrega sobre a carga acima da saída (zero com o nó abaixo dela).
@@ -482,7 +558,7 @@ export function resolverGravidadeComJuncoes(
     const resolverCargas = (): void => {
       for (let it = 0; it < 300; it++) {
         let maxD = 0;
-        for (const j of juncNos) {
+        for (const j of nos) {
           if (rompidas.has(j)) continue;
           const inc = arestasDe.get(j)!;
           if (inc.length === 0) continue;
@@ -568,6 +644,7 @@ export function resolverGravidadeComJuncoes(
     // --- Aplica: fluxo por aresta, net por reservatório, telemetria + refluxo.
     const netRes = new Map<string, number>(); // + = saída líquida do reservatório
     const anotar = (ar: ArestaRede, qAB: number): void => {
+      for (const b of ar.bombas) vazoes[b.id] = (b.alinhado ? qAB : -qAB) + 0; // bomba parada (+ 0 tira o −0): + no sentido da seta, − ao contrário (#91)
       for (const t of ar.tubos) {
         const s = ar.alinhado[t] ? qAB : -qAB; // sinal no sentido origem→destino do tubo
         vazoes[t] = s;
@@ -610,7 +687,7 @@ export function resolverGravidadeComJuncoes(
           vazoes[tb] = q;
           resolvidos.add(tb);
         }
-        anotar(b.run, q); // run bomba→nó: q entra no nó, no sentido a→b (#110; com -q o recalque aparecia como refluxo)
+        if (b.run) anotar(b.run, q); // run bomba→nó: q entra no nó, no sentido a→b (#110; com -q o recalque aparecia como refluxo)
       }
     }
 
